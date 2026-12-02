@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="account_login_title">红果账号</string>
+    <string name="account_preview_description">账号接入待确认，可先体验电视端个人中心。</string>
+    <string name="account_open_preview">打开演示个人中心</string>
+    <string name="account_profile_retry">资料加载失败，按确认键重试</string>
+    <string name="account_default_name">红果用户</string>
+    <string name="account_logout">退出演示</string>
+    <string name="account_empty">暂无可显示的内容</string>
+    <string name="account_watch_recommendations">去观看</string>
+    <string name="account_recommendations_unavailable">推荐暂时不可用，请重试</string>
+</resources>

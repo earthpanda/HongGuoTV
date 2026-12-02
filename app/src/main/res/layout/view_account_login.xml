@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            android:text="@string/account_login_title"
+            android:textColor="@color/lantern_home_foreground"
+            android:textSize="42pt"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16pt"
+            android:text="@string/account_preview_description"
+            android:textColor="@color/lantern_home_foreground_muted"
+            android:textSize="24pt" />
+
+        <TextView
+            android:id="@+id/open_preview"
+            style="@style/LanternHomeTab"
+            android:layout_marginTop="28pt"
+            android:nextFocusUp="@id/mine"
+            android:text="@string/account_open_preview" />
+    </LinearLayout>
+</FrameLayout>
