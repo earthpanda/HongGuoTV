@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 internal enum class HomeSection {
     RECOMMEND, SEARCH, SERIES, FAVORITES, HISTORY, WORKS, LIKED;
 
-    val continuesInPlayer get() = this == RECOMMEND || this == SERIES
+    val isBrowseFeed get() = this == RECOMMEND || this == SERIES
 
     companion object {
         val accountSections = listOf(FAVORITES, HISTORY)
@@ -77,7 +77,7 @@ internal class HomeViewModel(
         var accountUid: String,
     ) {
         var state = HomePageState(section, keyword = keyword)
-        var remainingInitialPages = if (section.continuesInPlayer) INITIAL_FEED_PAGES else 1
+        var remainingInitialPages = if (section.isBrowseFeed) INITIAL_FEED_PAGES else 1
         var recommendationPage = 1
         var cursor = 0L
         var searchId = ""
@@ -159,7 +159,7 @@ internal class HomeViewModel(
     }
 
     fun show(section: HomeSection, keyword: String = "", accountUid: String = "") {
-        if (section.continuesInPlayer && page?.section == section) {
+        if (section.isBrowseFeed && page?.section == section) {
             retryEmptyFeed()
             return
         }
@@ -174,7 +174,7 @@ internal class HomeViewModel(
             seriesPrefetch = null
         }
         val next = when {
-            section.continuesInPlayer -> cachedFeeds.getOrPut(section) { Page(section, keyword, accountUid) }
+            section.isBrowseFeed -> cachedFeeds.getOrPut(section) { Page(section, keyword, accountUid) }
             section in HomeSection.accountSections -> accountPages[section] ?: Page(section, keyword, accountUid)
             else -> Page(section, keyword, accountUid)
         }
@@ -239,7 +239,7 @@ internal class HomeViewModel(
 
     private fun pagesToRequest(page: Page) = when {
         page.remainingInitialPages > 0 -> page.remainingInitialPages
-        page.section.continuesInPlayer -> 2
+        page.section.isBrowseFeed -> 2
         else -> 1
     }
 
@@ -254,7 +254,7 @@ internal class HomeViewModel(
                     for (index in 1..batchSize) {
                         val started = System.nanoTime()
                         val oldCards = active.state.cards
-                        val mutex = if (active.section.continuesInPlayer) active.requestMutex else requestMutex
+                        val mutex = if (active.section.isBrowseFeed) active.requestMutex else requestMutex
                         val result = mutex.withLock {
                             if (delayMs > 0 && active.remainingInitialPages == INITIAL_FEED_PAGES) {
                                 fetchPrefetchedFirstPage(active)
@@ -276,7 +276,7 @@ internal class HomeViewModel(
                         if (active.remainingInitialPages > 0) active.remainingInitialPages--
                         update(active, active.state.copy(cards = cards, hasMore = result.hasMore,
                             noNewCards = cards.size == oldCards.size))
-                        if (active.section.continuesInPlayer) {
+                        if (active.section.isBrowseFeed) {
                             timingLogger.info("${active.section.name.lowercase()} batch=$index/$batchSize " +
                                 "received=${result.cards.size} total=${cards.size} elapsed=${(System.nanoTime() - started) / 1_000_000}")
                         }
@@ -322,22 +322,22 @@ internal class HomeViewModel(
 
     private suspend fun fetchSeries(cursor: Long): Result {
         val response = api.series(cursor)
-        val next = nextPageOffset(cursor, response.cursor, response.hasMore, response.videos.size)
-        val cards = response.videos.mapNotNull(::cardForVideo)
+        val next = nextPageOffset(cursor, response.cursor, response.hasMore, response.series.size)
+        val cards = response.series.map(::cardForSeries)
         return Result(cards, hasMore = next != null, cursor = next ?: cursor)
     }
 
     private suspend fun fetch(page: Page): Result = when (page.section) {
         HomeSection.RECOMMEND -> {
             val response = api.recommendations(page.recommendationPage)
-            Result(response.videos.mapNotNull(::cardForVideo), hasMore = response.hasMore)
+            Result(response.series.map(::cardForSeries), hasMore = response.hasMore)
         }
         HomeSection.SERIES -> fetchSeries(page.cursor)
         HomeSection.SEARCH -> {
             val response = api.search(page.keyword, page.cursor, page.searchId, page.searchBacktrace)
             if (response.verificationRequired) throw SearchVerificationRequired()
             val hasMore = response.hasMore && response.cursor > page.cursor
-            Result(response.videos.mapNotNull(::cardForVideo), hasMore, response.cursor, response.searchId, response.backtrace)
+            Result(response.series.map(::cardForSeries), hasMore, response.cursor, response.searchId, response.backtrace)
         }
         else -> {
             check(api.hasSession()) { "请先登录" }

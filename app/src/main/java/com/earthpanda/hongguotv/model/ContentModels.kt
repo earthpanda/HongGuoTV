@@ -16,6 +16,7 @@ data class ShortVideo(
     val authorUid: String = "",
     val authorFollowStatus: Int = 0,
     val remoteProgressMs: Long = 0,
+    val seriesId: String? = null,
 ) {
     val aspectRatio: Float?
         get() = if (videoWidth > 0 && videoHeight > 0) {
@@ -70,7 +71,7 @@ data class CollectionPage(
 )
 
 data class SearchPage(
-    val videos: List<ShortVideo>,
+    val series: List<SeriesSummary>,
     val cursor: Long,
     val hasMore: Boolean,
     val searchId: String,

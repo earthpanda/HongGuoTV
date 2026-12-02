@@ -31,7 +31,7 @@ class SearchActivity : DesignPointsActivity() {
             initializer { HomeViewModel((application as HongGuoTvApplication).container.content) }
         })[HomeViewModel::class.java]
     }
-    private val adapter = HomeRowAdapter(::playResult)
+    private val adapter = HomeRowAdapter(::openResult)
     private val navigationImagePause by lazy { NavigationImagePause(this) }
     private var phoneSearchJob: Job? = null
     private var phonePanelOpen = false
@@ -179,13 +179,9 @@ class SearchActivity : DesignPointsActivity() {
         searchViewModel.requestMore(lastCard)
     }
 
-    private fun playResult(index: Int) {
-        val results = searchViewModel.state.value.cards
-        if (results.getOrNull(index) == null) return
-        PlaybackQueue.items = results
-        PlaybackQueue.index = index
-        PlaybackQueue.homeFeed = null
-        startActivity(Intent(this, TvPlayerActivity::class.java))
+    private fun openResult(index: Int) {
+        val series = searchViewModel.state.value.cards.getOrNull(index)?.series ?: return
+        startActivity(SeriesDetailActivity.intent(this, series.id))
     }
 
     private fun updatePhonePanel() {

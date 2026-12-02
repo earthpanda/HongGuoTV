@@ -51,10 +51,20 @@ import kotlinx.coroutines.flow.first
 import com.earthpanda.hongguotv.model.DanmakuMessage
 import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.data.DEMO_MEDIA_URI
+import com.earthpanda.hongguotv.data.DEMO_COLOR_BARS_URI
 import com.earthpanda.hongguotv.data.PlaybackPreferences
 import java.io.File
 
 class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
+    internal companion object {
+        private const val STATE_EPISODE_ID = "current_episode"
+
+        fun seriesIntent(context: android.content.Context, seriesId: String, episodeId: String) =
+            Intent(context, TvPlayerActivity::class.java)
+                .putExtra(SeriesDetailActivity.EXTRA_SERIES_ID, seriesId)
+                .putExtra(SeriesDetailActivity.EXTRA_EPISODE_ID, episodeId)
+    }
+
     private lateinit var binding: ActivityTvPlayerBinding
     private var player: AndroidPlayer? = null
     private var proxy: MediaProxy? = null
@@ -68,15 +78,13 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             initializer {
                 PlaybackDataViewModel(
                     (application as HongGuoTvApplication).container.content,
-                    PlaybackQueue.homeFeed,
-                    PlaybackQueue.items,
-                    PlaybackQueue.index,
+                    if (seriesId == null) PlaybackQueue.items else emptyList(),
+                    if (seriesId == null) PlaybackQueue.index else 0,
                 )
             }
         })[PlaybackDataViewModel::class.java]
     }
-    private val homeFeed get() = playbackData.homeFeed
-    private var pendingAdvanceId: String? = null
+    private val seriesId get() = intent.getStringExtra(SeriesDetailActivity.EXTRA_SERIES_ID)
     private var handledEnd = false
     private var activeItem: CardItem? = null
     private var danmakuEnabled = false
@@ -144,11 +152,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (playbackData.items.isEmpty()) { finish(); return }
-        items = playbackData.items
-        itemIndex = playbackData.index
+        if (seriesId == null && playbackData.items.isEmpty()) { finish(); return }
         PlaybackQueue.items = emptyList()
-        PlaybackQueue.homeFeed = null
         binding = ActivityTvPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.videoCoverImage.clipToOutline = true
@@ -201,19 +206,32 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 }
             }
         })
-        startItem()
-        homeFeed?.let { feed ->
-            lifecycleScope.launch {
-                feed.state.collect { page ->
-                    if (page.section == playbackData.homeSection) renderQueuePage(page)
+        val episodeId = savedInstanceState?.getString(STATE_EPISODE_ID)
+            ?: intent.getStringExtra(SeriesDetailActivity.EXTRA_EPISODE_ID)
+        lifecycleScope.launch {
+            try {
+                if (playbackData.items.isEmpty()) {
+                    playbackData.loadSeriesQueue(requireNotNull(seriesId), requireNotNull(episodeId))
                 }
+                items = playbackData.items
+                itemIndex = playbackData.index
+                startItem()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(this@TvPlayerActivity, R.string.series_playback_error, android.widget.Toast.LENGTH_SHORT).show()
+                finish()
             }
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_EPISODE_ID, items.getOrNull(itemIndex)?.id)
+        super.onSaveInstanceState(outState)
+    }
+
     private fun startItem() {
         val item = items.getOrNull(itemIndex) ?: return
-        pendingAdvanceId = null
         val generation = ++playbackGeneration
         val startedAt = SystemClock.elapsedRealtime()
         val nextCandidate = warmup?.takeIf { it.itemId == item.id }
@@ -290,7 +308,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     playbackData.resumePosition(video)
                 } ?: 0L
                 android.util.Log.i("LanternPlayback", "switch prepared elapsedMs=${SystemClock.elapsedRealtime() - startedAt} standby=${preparedPlayer != null} restore=${restoreMs > 1000}")
-                val candidates = item.playbackUrls()
+                val candidates = nextCandidate?.urls ?: item.playbackUrls()
+                check(item.liveRoom != null || candidates.isNotEmpty()) { "该分集暂不可播放" }
                 val urls = if (item.live) candidates else nextCandidate?.urls ?: mediaRoutes.order(candidates)
                 android.util.Log.i("LanternPlayback", "source candidates=${urls.size}")
                 var retries = 0
@@ -300,8 +319,13 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 val mediaUrl = item.liveRoom?.let {
                     playbackData.resolveLive(it).streamUrl
                 } ?: urls.takeIf { it.isNotEmpty() }?.let { it[retries % it.size] } ?: item.url
+                val demoResource = when (mediaUrl) {
+                    DEMO_MEDIA_URI -> R.raw.demo_clip
+                    DEMO_COLOR_BARS_URI -> R.raw.demo_color_bars
+                    else -> null
+                }
                 val bridge = when {
-                    mediaUrl == DEMO_MEDIA_URI -> null
+                    demoResource != null -> null
                     retries == 0 && !outputFallback && item.liveRoom == null && preparedBridge != null -> preparedBridge
                     else -> MediaProxy(mediaUrl)
                 }
@@ -310,7 +334,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     player = it
                     surface?.let(it::setSurface)
                 }
-                var result = if (retries == 0 && created === preparedPlayer) created.play() else loadSource(created, bridge, item.live)
+                var result = if (retries == 0 && created === preparedPlayer) created.play()
+                    else loadSource(created, bridge, item.live, demoResource)
                 android.util.Log.i("LanternPlayback", "switch command elapsedMs=${SystemClock.elapsedRealtime() - startedAt} standby=${created === preparedPlayer} accepted=${result !is CommandResult.Rejected}")
                 if (result is CommandResult.Rejected && created === preparedPlayer) {
                     standbyDecoderEnabled = false
@@ -320,7 +345,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     }
                     if (stopWait === release) stopWait = null
                     created = AndroidPlayer.create(applicationContext).also { player = it; surface?.let(it::setSurface) }
-                    result = loadSource(created, bridge, item.live)
+                    result = loadSource(created, bridge, item.live, demoResource)
                 }
                 val rejection = (result as? CommandResult.Rejected)?.failure
                 if (rejection != null && !searchingForPicture) {
@@ -361,6 +386,9 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     }
                     if (hasPicture && value.phase == PlaybackPhase.PLAYING && !attemptPlayed) {
                         attemptPlayed = true
+                        if (seriesId != null) {
+                            setResult(RESULT_OK, Intent().putExtra(SeriesDetailActivity.EXTRA_EPISODE_ID, item.id))
+                        }
                         searchingForPicture = false
                         binding.noVideoStream.isVisible = false
                         if (!item.live) mediaRoutes.recordStart(mediaUrl, SystemClock.elapsedRealtime() - attemptStartedAt)
@@ -382,7 +410,11 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     binding.playIndicator.contentDescription = getString(if (playing) R.string.player_pause else R.string.player_play)
                     if (value.phase == PlaybackPhase.ENDED && !handledEnd && !item.live) {
                         handledEnd = true
-                        if (playbackPreferences.autoNext) { changeVideo(1); return@first false }
+                        saveProgress()
+                        if (playbackPreferences.autoNext && itemIndex < items.lastIndex) {
+                            changeVideo(1)
+                            return@first false
+                        }
                         setControls(true)
                     }
                     updateKeepScreenOn()
@@ -414,7 +446,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                         PlaybackPhase.PLAYING -> if (!hasPicture) "正在加载画面" else if (remoteSeek != null) "松开确认跳转" else if (pendingSeekTarget != null || queuedSeekTarget != null) "正在跳转" else "正在播放"
                         PlaybackPhase.PAUSED -> if (remoteSeek != null) "松开确认跳转" else if (pendingSeekTarget != null || queuedSeekTarget != null) "正在跳转" else "已暂停"
                         PlaybackPhase.FAILED -> "播放失败：${value.failure?.code ?: "未知错误"}，按确认重试"
-                        PlaybackPhase.ENDED -> "播放结束"
+                        PlaybackPhase.ENDED -> if (seriesId != null && itemIndex == items.lastIndex) getString(R.string.series_end) else "播放结束"
                         else -> "正在加载"
                     }
                     renderPosition()
@@ -492,7 +524,6 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             }
             finally { if (proxy !== preparedBridge) preparedBridge?.close() }
         }
-        if (items.size - itemIndex <= VIDEO_GRID_COLUMNS * 2) homeFeed?.requestMore(itemIndex)
     }
 
     private fun scheduleNextWarmup(generation: Long) {
@@ -502,7 +533,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
             if (generation != playbackGeneration || !playbackForeground) return@launch
             val next = items.getOrNull(itemIndex + warmupDirection) ?: return@launch
-            if (next.live || next.url.isBlank() || next.url == DEMO_MEDIA_URI) return@launch
+            if (next.live || next.url.isBlank()) return@launch
             val urls = mediaRoutes.order(next.playbackUrls())
             val mediaUrl = urls.firstOrNull() ?: return@launch
             val candidate = PlaybackWarmup(next.id, urls, MediaProxy(mediaUrl))
@@ -519,19 +550,21 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun CardItem.playbackUrls() = (listOf(url) + video?.playUrls.orEmpty()).filter { it.isNotBlank() }.distinct()
+    private suspend fun CardItem.playbackUrls() =
+        (listOf(url) + video?.let { playbackData.resolveEpisode(it) }.orEmpty()).filter { it.isNotBlank() }.distinct()
 
-    private suspend fun loadSource(player: AndroidPlayer, bridge: MediaProxy?, live: Boolean): CommandResult {
+    private suspend fun loadSource(player: AndroidPlayer, bridge: MediaProxy?, live: Boolean, demoResource: Int?): CommandResult {
         if (bridge != null) {
             return if (live) player.loadNetwork(bridge.url)
                 else player.loadNetwork(bridge.url, PlaybackOptions(), SHORT_VIDEO_BUFFER_TARGET_MS)
         }
+        val resource = requireNotNull(demoResource)
         val sample = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val file = File(cacheDir, "demo-clip-v1.mp4")
+            val file = File(cacheDir, "${resources.getResourceEntryName(resource)}-v1.mp4")
             if (!file.isFile) {
                 val temporary = File.createTempFile("demo-clip-", ".mp4", cacheDir)
                 try {
-                    resources.openRawResource(R.raw.demo_clip).use { input ->
+                    resources.openRawResource(resource).use { input ->
                         temporary.outputStream().use { output -> input.copyTo(output) }
                     }
                     check(temporary.renameTo(file) || file.isFile) { "无法准备演示视频" }
@@ -662,43 +695,18 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         val target = itemIndex + delta
         if (target !in items.indices) {
             setControls(showEndControls)
-            if (delta > 0 && homeFeed?.state?.value?.hasMore == true) {
-                pendingAdvanceId = items.getOrNull(itemIndex)?.id
-                binding.status.text = "正在加载更多内容…"
-                homeFeed?.requestMore(itemIndex)
+            binding.status.text = when {
+                seriesId != null && delta < 0 -> getString(R.string.series_first_episode)
+                seriesId != null -> getString(R.string.series_end)
+                delta < 0 -> "已经是第一个视频"
+                else -> "已经是最后一个视频"
             }
-            else binding.status.text = if (delta < 0) "已经是第一个视频" else "已经是最后一个视频"
             return
         }
-        pendingAdvanceId = null
         warmupDirection = if (delta < 0) -1 else 1
         itemIndex = target
         playbackData.index = itemIndex
         startItem()
-    }
-    private fun renderQueuePage(page: HomePageState) {
-        if (page.cards === items) return finishPendingAdvance(page)
-        if (page.cards.getOrNull(itemIndex)?.id != items.getOrNull(itemIndex)?.id) return
-        items = page.cards
-        playbackData.items = items
-        if (warmup == null && itemIndex + 1 < items.size && snapshot.phase == PlaybackPhase.PLAYING) {
-            scheduleNextWarmup(playbackGeneration)
-        }
-        finishPendingAdvance(page)
-    }
-
-    private fun finishPendingAdvance(page: HomePageState) {
-        if (pendingAdvanceId == null) return
-        if (items.getOrNull(itemIndex)?.id == pendingAdvanceId && itemIndex + 1 < items.size) {
-            changeVideo(1)
-        } else if (!page.loading) {
-            pendingAdvanceId = null
-            binding.status.text = when {
-                page.error != null -> "内容加载失败，请重试"
-                !page.hasMore -> "已经是最后一个视频"
-                else -> "暂时没有新内容，请重试"
-            }
-        }
     }
     private fun setControls(visible: Boolean) {
         if (!visible && binding.bottomControls.hasFocus()) binding.root.requestFocus()
@@ -968,8 +976,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     private fun saveProgress() {
         val video = activeItem?.video ?: return
         if ((snapshot.mediaInfo?.videoStreamCount ?: 0) == 0) return
-        val position = snapshot.positionMs
         val duration = snapshot.durationMs ?: video.durationMs
+        val position = if (snapshot.phase == PlaybackPhase.ENDED) duration else snapshot.positionMs
         if (duration <= 0 || position <= 0) return
         lifecycleScope.launch { playbackData.saveProgress(video, position, duration) }
     }

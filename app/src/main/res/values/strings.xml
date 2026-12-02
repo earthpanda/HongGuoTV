@@ -1,6 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">红果 TV</string>
+    <string name="series_episode_count">共 %1$d 集</string>
+    <string name="series_episode_label">第 %1$d 集</string>
+    <string name="series_episode_unavailable">第 %1$d 集 · 待上线</string>
+    <string name="series_episode_current">第 %1$d 集 · 上次播放</string>
+    <string name="series_episode_watched">第 %1$d 集 · 已观看</string>
+    <string name="series_group_label">第 %1$d–%2$d 集</string>
+    <string name="series_play_episode">播放第 %1$d 集</string>
+    <string name="series_resume_episode">继续观看第 %1$d 集</string>
+    <string name="series_next_episode">继续观看第 %1$d 集</string>
+    <string name="series_replay_episode">重播第 %1$d 集</string>
+    <string name="series_loading">正在加载剧集…</string>
+    <string name="series_load_error">剧集加载失败</string>
+    <string name="series_retry">重试</string>
+    <string name="series_no_episodes">暂无可播放的分集</string>
+    <string name="series_playback_error">分集加载失败，请返回重试</string>
+    <string name="series_end">本剧已播完</string>
+    <string name="series_first_episode">已经是第一集</string>
     <string name="player_play">播放</string>
     <string name="player_pause">暂停</string>
     <string name="player_settings">播放设置</string>
@@ -19,7 +36,7 @@
     <string name="search_result_title">“%1$s”的搜索结果</string>
     <string name="search_loading">正在搜索…</string>
     <string name="search_loading_more">正在加载更多…</string>
-    <string name="search_no_results">没有找到相关视频</string>
+    <string name="search_no_results">没有找到相关剧集</string>
     <string name="search_error">搜索失败：%1$s</string>
     <string name="search_verification_required">内容源要求安全验证，搜索已暂停，请稍后重试。</string>
     <string name="search_phone_open">手机扫码输入</string>

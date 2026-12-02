@@ -26,11 +26,9 @@ internal data class PlaybackCommentsState(
 
 internal class PlaybackDataViewModel(
     private val api: ContentGateway,
-    val homeFeed: HomeViewModel?,
     initialItems: List<CardItem>,
     initialIndex: Int,
 ) : ViewModel() {
-    val homeSection = homeFeed?.state?.value?.section
     var items = initialItems
     var index = initialIndex
     private val mutableComments = MutableStateFlow(PlaybackCommentsState())
@@ -40,6 +38,18 @@ internal class PlaybackDataViewModel(
         maxOf(api.localProgress(video.id)?.positionMs ?: 0L, video.remoteProgressMs)
 
     suspend fun resolveLive(room: LiveRoom) = api.resolveLive(room)
+
+    suspend fun loadSeriesQueue(seriesId: String, episodeId: String) {
+        val series = api.seriesDetail(seriesId)
+        val queue = series.episodes.filter { it.playable }.sortedBy { it.number }.mapNotNull { cardForVideo(it.video) }
+        val selectedIndex = queue.indexOfFirst { it.id == episodeId }
+        check(selectedIndex >= 0) { "该分集暂不可播放" }
+        items = queue
+        index = selectedIndex
+    }
+
+    suspend fun resolveEpisode(video: ShortVideo): List<String> =
+        video.seriesId?.let { api.episodePlayback(it, video.id) } ?: video.playUrls
 
     fun openComments(videoId: String) {
         closeComments()

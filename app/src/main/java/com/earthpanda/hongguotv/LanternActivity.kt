@@ -23,14 +23,23 @@ import com.earthpanda.hongguotv.databinding.ItemAccountVideoBinding
 import kotlinx.coroutines.launch
 import com.earthpanda.hongguotv.model.ShortVideo
 import com.earthpanda.hongguotv.model.LiveRoom
+import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.HomeSection as Section
 
-internal data class CardItem(val id: String, val title: String, val author: String, val cover: String?, val url: String,
-    val video: ShortVideo? = null, val liveRoom: LiveRoom? = null, val live: Boolean = false)
+internal data class CardItem(
+    val id: String,
+    val title: String,
+    val author: String,
+    val cover: String?,
+    val url: String = "",
+    val video: ShortVideo? = null,
+    val liveRoom: LiveRoom? = null,
+    val live: Boolean = false,
+    val series: SeriesSummary? = null,
+)
 internal object PlaybackQueue {
     var items = emptyList<CardItem>()
     var index = 0
-    var homeFeed: HomeViewModel? = null
 }
 
 class LanternActivity : DesignPointsActivity() {
@@ -124,13 +133,18 @@ class LanternActivity : DesignPointsActivity() {
     private fun playCard(index: Int) {
         val page = homeViewModel.state.value
         if (page.section != section || page.cards.getOrNull(index) == null) return
-        openPlayer(page, index)
+        openCard(page, index)
     }
 
-    private fun openPlayer(page: HomePageState, index: Int) {
+    private fun openCard(page: HomePageState, index: Int) {
+        val card = page.cards[index]
+        val seriesId = card.series?.id ?: card.video?.seriesId
+        if (seriesId != null) {
+            startActivity(SeriesDetailActivity.intent(this, seriesId, card.video?.id))
+            return
+        }
         PlaybackQueue.items = page.cards
         PlaybackQueue.index = index
-        PlaybackQueue.homeFeed = homeViewModel.takeIf { page.section.continuesInPlayer }
         startActivity(Intent(this, TvPlayerActivity::class.java))
     }
 
@@ -431,7 +445,7 @@ class LanternActivity : DesignPointsActivity() {
                 openingRecommendations = false
                 returningFromRecommendations = true
                 binding.status.text = ""
-                openPlayer(page, 0)
+                openCard(page, 0)
             } else if (!page.loading) {
                 load()
                 if (!page.requestTimedOut) {
@@ -471,7 +485,7 @@ class LanternActivity : DesignPointsActivity() {
             page.cards.isEmpty() && page.loading -> "正在加载…"
             page.cards.isEmpty() -> "暂无内容，请重试"
             showAccountTabs -> "已加载 ${page.cards.size} 条${if (page.hasMore) " · 还有更多" else ""}"
-            page.noNewCards && !page.loading && section.continuesInPlayer -> "暂时没有新内容，可重试"
+            page.noNewCards && !page.loading && section.isBrowseFeed -> "暂时没有新内容，可重试"
             section == Section.SERIES -> "剧集"
             else -> "推荐"
         }
@@ -480,9 +494,13 @@ class LanternActivity : DesignPointsActivity() {
 }
 
 internal fun cardForVideo(video: ShortVideo): CardItem? {
-    val url = video.playUrls.firstOrNull { it.isNotBlank() } ?: return null
+    val url = video.playUrls.firstOrNull { it.isNotBlank() }.orEmpty()
+    if (url.isEmpty() && video.seriesId == null) return null
     return CardItem(video.id, video.description, video.authorName, video.coverUrl, url, video = video)
 }
+
+internal fun cardForSeries(series: SeriesSummary) =
+    CardItem(series.id, series.title, "", series.coverUrl, series = series)
 
 internal const val VIDEO_GRID_COLUMNS = 5
 

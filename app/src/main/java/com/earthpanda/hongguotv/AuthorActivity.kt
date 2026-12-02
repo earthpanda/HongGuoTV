@@ -61,10 +61,13 @@ class AuthorActivity : DesignPointsActivity() {
         val page = viewModel.state.value
         if (page.section != renderedSection) return@VideoAdapter
         val videos = page.videos
-        if (videos.getOrNull(index) == null) return@VideoAdapter
+        val video = videos.getOrNull(index) ?: return@VideoAdapter
+        video.video?.seriesId?.let { seriesId ->
+            startActivity(SeriesDetailActivity.intent(this, seriesId, video.id))
+            return@VideoAdapter
+        }
         PlaybackQueue.items = videos
         PlaybackQueue.index = index
-        PlaybackQueue.homeFeed = null
         startActivity(Intent(this, TvPlayerActivity::class.java))
     }
     override fun onCreate(savedInstanceState: Bundle?) {

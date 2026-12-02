@@ -37,6 +37,7 @@
         </activity>
 
         <activity android:name=".TvPlayerActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".SeriesDetailActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".AuthorActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".SearchActivity" android:enabled="@bool/lantern_search_enabled"
             android:exported="false" android:screenOrientation="landscape"

@@ -7,6 +7,8 @@ import com.earthpanda.hongguotv.model.LivePlayback
 import com.earthpanda.hongguotv.model.LiveRoom
 import com.earthpanda.hongguotv.model.PlaybackProgress
 import com.earthpanda.hongguotv.model.SearchPage
+import com.earthpanda.hongguotv.model.SeriesDetail
+import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.ShortVideo
 import com.earthpanda.hongguotv.model.UserProfile
 import com.earthpanda.hongguotv.model.VideoPage
@@ -14,9 +16,11 @@ import com.earthpanda.hongguotv.model.VideoPage
 /** UI-facing data contract. Reads do not mutate account data; writes require an explicit call. */
 interface ContentGateway {
     fun hasSession(): Boolean
-    suspend fun recommendations(page: Int): VideoPage
-    suspend fun series(cursor: Long = 0): VideoPage
+    suspend fun recommendations(page: Int): SeriesPage
+    suspend fun series(cursor: Long = 0): SeriesPage
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage
+    suspend fun seriesDetail(seriesId: String): SeriesDetail
+    suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>
     suspend fun selfProfile(): UserProfile
     suspend fun authorProfile(authorSecUid: String): UserProfile
     suspend fun authorVideos(authorSecUid: String, cursor: Long = 0): VideoPage
@@ -32,6 +36,7 @@ interface ContentGateway {
     suspend fun danmaku(videoId: String, durationMs: Long): List<DanmakuMessage>
     suspend fun resolveLive(room: LiveRoom): LivePlayback
     suspend fun localProgress(videoId: String): PlaybackProgress?
+    suspend fun localProgress(videoIds: Collection<String>): Map<String, PlaybackProgress>
     suspend fun saveLocalProgress(video: ShortVideo, positionMs: Long, durationMs: Long)
 }
 

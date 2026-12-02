@@ -78,12 +78,14 @@ internal class HomeRowAdapter(
             val item = boundItem ?: return false
             if (!detailsPending) return false
             detailsPending = false
-            val duration = item.video?.durationMs?.takeIf { it > 0 }?.let(::formatVideoDuration)
-            tile.setDurationText(duration)
+            val label = item.series?.episodeCount?.takeIf { it > 0 }?.let {
+                root.context.getString(R.string.series_episode_count, it)
+            } ?: item.video?.durationMs?.takeIf { it > 0 }?.let(::formatVideoDuration)
+            tile.setDurationText(label)
             root.contentDescription = listOfNotNull(
                 item.title.takeIf { it.isNotBlank() },
                 item.author.takeIf { it.isNotBlank() },
-                duration,
+                label,
             ).joinToString("，")
             cover.load()
             return true
