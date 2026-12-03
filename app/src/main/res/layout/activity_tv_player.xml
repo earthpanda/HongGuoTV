@@ -6,8 +6,8 @@
     <FrameLayout android:id="@+id/video_cover" android:layout_width="match_parent"
         android:layout_height="match_parent" android:background="@color/black">
         <ImageView android:id="@+id/video_cover_image" android:layout_width="match_parent"
-            android:layout_height="match_parent" android:background="@drawable/lantern_video_card_placeholder"
-            android:scaleType="centerCrop" android:contentDescription="@null" />
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter" android:contentDescription="@null" />
     </FrameLayout>
     <TextView
         android:id="@+id/no_video_stream"

@@ -275,7 +275,6 @@ internal class TvPlayer(
     }
 
     init {
-        binding.videoCoverImage.clipToOutline = true
         playbackPreferences = PlaybackPreferences(activity)
         danmakuEnabled = playbackPreferences.danmakuEnabled
         applyDanmakuAppearance()
