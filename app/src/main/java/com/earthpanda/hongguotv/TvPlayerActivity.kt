@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import com.earthpanda.hongguotv.model.DanmakuMessage
+import kotlinx.coroutines.yield
 import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.data.DEMO_MEDIA_URI
 import com.earthpanda.hongguotv.data.DEMO_COLOR_BARS_URI
@@ -151,7 +152,7 @@ internal class TvPlayer(
     private val playbackData: PlaybackDataViewModel,
     savedInstanceState: Bundle? = null,
     private val onEpisodePlaying: (String) -> Unit = {},
-    private val onBrowse: ((Int) -> Unit)? = null,
+    private val onBrowse: ((Int, Boolean) -> Unit)? = null,
     private val onWatchSeries: (() -> Unit)? = null,
     private val onSelectEpisode: ((SeriesEpisode) -> Unit)? = null,
     private val onControlsVisibility: (Boolean) -> Unit = {},
@@ -500,6 +501,7 @@ internal class TvPlayer(
                 if (previousStop != null && kotlinx.coroutines.withTimeoutOrNull(4_000) { previousStop.completion.await() } != true) {
                     binding.status.text = "播放器仍在释放，请稍后重试"
                     setControls(true)
+            var unavailableMessage: String? = null
                     return@launch
                 }
                 if (stopWait === previousStop) stopWait = null
@@ -548,9 +550,8 @@ internal class TvPlayer(
                 }
                 val rejection = (result as? CommandResult.Rejected)?.failure
                 if (rejection != null && !searchingForPicture) {
-                    binding.status.text = "无法打开视频：${rejection.code}"
-                    setControls(true)
-                    return@launch
+                    unavailableMessage = "无法打开视频：${rejection.code}"
+                    break
                 }
                 if (!item.live && !warmupScheduled) {
                     warmupScheduled = true
@@ -563,7 +564,7 @@ internal class TvPlayer(
                 val failure = if (rejection != null) created.state.value else created.state.first { value ->
                     snapshot = value
                     val media = value.mediaInfo
-                    val hasPicture = item.video == null || (media?.videoStreamCount ?: 0) > 0
+                    val hasPicture = (item.video == null && item.series == null) || (media?.videoStreamCount ?: 0) > 0
                     val audioOnly = !hasPicture && (media?.audioStreamCount ?: 0) > 0
                     if (audioOnly && value.phase == PlaybackPhase.ENDED) {
                         missingVideo = true
@@ -652,8 +653,7 @@ internal class TvPlayer(
                         else -> ""
                     }
                     renderPosition()
-                    if (value.phase == PlaybackPhase.FAILED && !searchingForPicture) setControls(true)
-                    else scheduleControlsHide()
+                    scheduleControlsHide()
                     placePicture()
                     if (panel == "menu") playerMenu.updateResolution(videoResolution())
                     value.phase == PlaybackPhase.FAILED
@@ -692,13 +692,13 @@ internal class TvPlayer(
                     continue
                 }
                 if (searchingForPicture && retries >= urls.lastIndex) {
-                    snapshot = failure.copy(phase = PlaybackPhase.FAILED)
-                    updateKeepScreenOn()
-                    android.util.Log.i("LanternPlayback", "skip no video attempts=${retries + 1} candidates=${urls.size}")
-                    changeVideo(1, showEndControls = false)
+                    unavailableMessage = getString(R.string.player_no_video_stream)
                     break
                 }
-                if (!searchingForPicture && (code != PlaybackErrorCode.SOURCE_IO || retries >= 2)) break
+                if (!searchingForPicture && (code != PlaybackErrorCode.SOURCE_IO || retries >= 2)) {
+                    unavailableMessage = binding.status.text.toString()
+                    break
+                }
                 retries++
                 speedApplied = false
                 proxy?.close(); proxy = null
@@ -722,15 +722,35 @@ internal class TvPlayer(
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
-                binding.status.text = e.message ?: "播放失败"
-                if (!searchingForPicture) setControls(true)
+                unavailableMessage = e.message ?: "播放失败"
             }
             finally { if (proxy !== preparedBridge) preparedBridge?.close() }
         }
     }
 
     private fun scheduleNextWarmup(generation: Long) {
+            unavailableMessage?.let { message ->
+                yield()
+                handleUnavailable(message)
+            }
+        }
+    }
+
+    private fun handleUnavailable(message: String) {
+        snapshot = snapshot.copy(phase = PlaybackPhase.FAILED)
+        updateKeepScreenOn()
+        if (playbackForeground) {
+            if (browsing && onBrowse != null) {
+                onBrowse.invoke(1, true)
+                return
+            }
+            if (itemIndex < items.lastIndex) {
+                changeVideo(1)
+                return
+            }
         warmupJob?.cancel()
+        binding.status.text = message
+        if (playbackForeground) setControls(true)
         warmupJob = lifecycleScope.launch {
             // Prepare the next prefix in parallel with the current video's startup.
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
@@ -896,14 +916,14 @@ internal class TvPlayer(
         binding.progress.progress = duration?.takeIf { it > 0 }?.let { ((displayed.toDouble() / it) * 1000).toInt().coerceIn(0, 1000) } ?: 0
         binding.time.text = "${formatTime(displayed)} / ${duration?.let(::formatTime) ?: "--:--"}"
     }
-    private fun changeVideo(delta: Int, showEndControls: Boolean = true) {
+    private fun changeVideo(delta: Int) {
         if (browsing && onBrowse != null) {
-            onBrowse.invoke(delta)
+            onBrowse.invoke(delta, false)
             return
         }
         val target = itemIndex + delta
         if (target !in items.indices) {
-            setControls(showEndControls)
+            setControls(true)
             binding.status.text = when {
                 inSeries && delta < 0 -> getString(R.string.series_first_episode)
                 inSeries -> getString(R.string.series_end)

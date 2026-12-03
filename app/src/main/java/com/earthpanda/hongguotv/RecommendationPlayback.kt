@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
+import kotlinx.coroutines.yield
 internal class RecommendationPlayback(
     private val activity: DesignPointsActivity,
     private val binding: ActivityTvPlayerBinding,
@@ -35,7 +36,7 @@ internal class RecommendationPlayback(
     private var playing = false
     private var active = false
     private var watchingSeries = false
-    private var waitingForPage = false
+    private var pendingPageSkip: Boolean? = null
     private var load: Job? = null
     private var seriesLoad: Job? = null
     private var fullQueue: SeriesPlaybackQueue? = null
@@ -50,14 +51,19 @@ internal class RecommendationPlayback(
         this.page = page
         if (!active) return
         preloadAdjacentCovers()
-        if (waitingForPage && index + 1 < page.cards.size) {
-            waitingForPage = false
+        val skipUnavailable = pendingPageSkip
+        if (skipUnavailable != null && index + 1 < page.cards.size) {
+            pendingPageSkip = null
             play(index + 1)
-        } else if (waitingForPage && !page.loading) {
+        } else if (skipUnavailable != null && !page.loading) {
             when {
                 page.error != null || !page.hasMore -> {
-                    waitingForPage = false
-                    if (page.error != null) toast(R.string.series_playback_error) else toast(R.string.player_recommend_last)
+                    pendingPageSkip = null
+                    when {
+                        skipUnavailable -> showUnavailable()
+                        page.error != null -> toast(R.string.series_playback_error)
+                        else -> toast(R.string.player_recommend_last)
+                    }
                 }
                 else -> home.requestMore(index)
             }
@@ -72,7 +78,7 @@ internal class RecommendationPlayback(
         if (active) {
             player.resumeEmbedded()
         } else {
-            waitingForPage = false
+            pendingPageSkip = null
             load?.cancel()
             seriesLoad?.cancel()
             player.suspendEmbedded()
@@ -116,18 +122,19 @@ internal class RecommendationPlayback(
         player.releaseEmbeddedSession()
     }
 
-    private fun browse(delta: Int) {
+    private fun browse(delta: Int, skipUnavailable: Boolean) {
         if (page.cards.isEmpty()) return
         val target = index + delta
-        waitingForPage = false
+        pendingPageSkip = null
         when {
             target in page.cards.indices -> play(target)
             target < 0 -> toast(R.string.player_recommend_first)
             page.hasMore -> {
-                waitingForPage = true
+                pendingPageSkip = skipUnavailable
                 home.requestMore(index)
             }
             else -> toast(R.string.player_recommend_last)
+            skipUnavailable -> showUnavailable()
         }
     }
 
@@ -147,8 +154,8 @@ internal class RecommendationPlayback(
                 ?: contentOrNull { data.recommendationPreview(series) }
             ensureActive()
             if (item == null) {
-                status.setText(R.string.player_recommend_unavailable)
-                status.isVisible = true
+                yield()
+                browse(1, skipUnavailable = true)
                 return@launch
             }
             fullQueue = queue
@@ -161,6 +168,13 @@ internal class RecommendationPlayback(
     }
 
     private fun preloadAdjacentCovers() {
+    private fun showUnavailable() {
+        playing = false
+        player.dismissControls()
+        status.setText(R.string.player_recommend_unavailable)
+        status.isVisible = true
+    }
+
         val covers = listOf(index - 1, index + 1, index + 2)
             .mapNotNull { page.cards.getOrNull(it)?.series?.coverUrl }
             .toSet()
@@ -171,7 +185,7 @@ internal class RecommendationPlayback(
     private fun watchSeries(episodeId: String? = player.currentItemId) {
         if (!playing || watchingSeries || seriesLoad?.isActive == true) return
         val series = page.cards.getOrNull(index)?.series ?: return
-        waitingForPage = false
+        pendingPageSkip = null
         seriesLoad = activity.lifecycleScope.launch {
             val queue = try {
                 fullQueue ?: data.readSeriesQueue(series.id)
