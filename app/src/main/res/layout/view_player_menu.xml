@@ -69,6 +69,7 @@
             android:layout_height="match_parent"
             android:layout_marginEnd="6pt"
             android:layout_weight="1"
+            android:nextFocusRight="@id/menu_settings_tab"
             android:background="@drawable/lantern_home_tab_background"
             android:textColor="@color/lantern_home_tab_text"
             android:text="@string/player_menu_episodes" />
@@ -79,6 +80,7 @@
             android:layout_width="0pt"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:nextFocusLeft="@id/menu_episodes_tab"
             android:background="@drawable/lantern_home_tab_background"
             android:textColor="@color/lantern_home_tab_text"
             android:text="@string/player_settings" />
@@ -101,6 +103,13 @@
             android:paddingHorizontal="18pt"
             android:textColor="@color/lantern_home_foreground"
             android:textSize="18pt" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/menu_episode_groups"
+            android:layout_width="match_parent"
+            android:layout_height="44pt"
+            android:layout_marginTop="12pt"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/menu_current_episode"

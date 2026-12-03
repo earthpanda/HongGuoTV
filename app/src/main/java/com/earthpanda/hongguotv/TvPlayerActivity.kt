@@ -886,6 +886,7 @@ internal class TvPlayer(
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) closePanel()
                 return true
             }
+            if (panel == "menu") return playerMenu.handleKey(event)
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.action == KeyEvent.ACTION_DOWN &&
                 binding.panelList.hasFocus()) maybeLoadMoreComments(binding.panelList.selectedPosition)
             return false

@@ -2,6 +2,7 @@ package com.earthpanda.hongguotv
 
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -28,9 +29,19 @@ internal class PlayerMenu(
     private val setTimer: (Int) -> Unit,
     private val restart: () -> Unit,
 ) {
+    private companion object {
+        const val EPISODE_COLUMNS = 5
+        const val EPISODES_PER_GROUP = 50
+    }
+
     private val context = binding.root.context
     private val inflater = LayoutInflater.from(context)
     private val episodes = EpisodeAdapter()
+    private val groups = EpisodeGroupAdapter()
+    private var episodesByGroup = emptyMap<Int, List<SeriesEpisode>>()
+    private var episodeCount = 0
+    private var activeGroup = 0
+    private var currentEpisodeId: String? = null
     private var posterUrl: String? = null
     private var height = 0
     private var timerMinutes = 0
@@ -39,7 +50,10 @@ internal class PlayerMenu(
     private var timerButtons = emptyList<TextView>()
 
     init {
-        binding.menuEpisodeGrid.setNumColumns(5)
+        binding.menuEpisodeGroups.setNumRows(1)
+        binding.menuEpisodeGroups.setHorizontalSpacing(points(10f))
+        binding.menuEpisodeGroups.adapter = groups
+        binding.menuEpisodeGrid.setNumColumns(EPISODE_COLUMNS)
         binding.menuEpisodeGrid.setHorizontalSpacing(points(10f))
         binding.menuEpisodeGrid.setVerticalSpacing(points(10f))
         binding.menuEpisodeGrid.adapter = episodes
@@ -71,8 +85,17 @@ internal class PlayerMenu(
         binding.menuSynopsis.text = synopsis
         binding.menuSynopsis.isVisible = synopsis.isNotBlank()
         binding.menuEpisodesTab.isVisible = detail != null
-        binding.menuSeries.text = context.getString(R.string.player_menu_series, detail?.summary?.episodeCount ?: 0)
-        episodes.replace(detail?.episodes.orEmpty().sortedBy { it.number })
+        val allEpisodes = detail?.episodes.orEmpty().sortedBy { it.number }
+        episodeCount = maxOf(detail?.summary?.episodeCount ?: 0, allEpisodes.lastOrNull()?.number ?: 0)
+        episodesByGroup = allEpisodes.groupBy { (it.number - 1) / EPISODES_PER_GROUP }
+        val initialEpisode = allEpisodes.firstOrNull { it.video.id == item?.id }
+            ?: allEpisodes.firstOrNull { it.playable }
+        activeGroup = initialEpisode?.let { (it.number - 1) / EPISODES_PER_GROUP } ?: 0
+        binding.menuSeries.text = context.getString(R.string.player_menu_series, episodeCount)
+        binding.menuEpisodeGroups.isVisible = episodeCount > EPISODES_PER_GROUP
+        groups.notifyDataSetChanged()
+        if (binding.menuEpisodeGroups.isVisible) binding.menuEpisodeGroups.setSelectedPosition(activeGroup)
+        episodes.replace(episodesByGroup[activeGroup].orEmpty())
         updateCurrentEpisode(item?.id)
         height = videoHeight
         timerMinutes = timer
@@ -89,7 +112,12 @@ internal class PlayerMenu(
     }
 
     fun updateCurrentEpisode(id: String?) {
-        val episode = episodes.setCurrent(id)
+        val previousId = currentEpisodeId
+        currentEpisodeId = id
+        episodes.updateSelection(previousId)
+        val episode = episodesByGroup.values.firstNotNullOfOrNull { group ->
+            group.firstOrNull { it.video.id == id }
+        }
         binding.menuCurrentEpisode.isVisible = episode != null
         if (episode != null) {
             binding.menuCurrentEpisode.text = context.getString(R.string.player_menu_current_episode, episode.number)
@@ -114,10 +142,52 @@ internal class PlayerMenu(
         binding.menuSettings.isVisible = settings
     }
 
+    fun handleKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> when {
+                binding.menuEpisodeGroups.hasFocus() -> binding.menuEpisodesTab.requestFocus()
+                binding.menuEpisodeGrid.hasFocus() &&
+                    episodes.isFirstFocusableRow(binding.menuEpisodeGrid.selectedPosition) -> focusEpisodeGroup()
+                else -> false
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> when {
+                binding.menuEpisodesTab.hasFocus() -> focusEpisodeGroup()
+                binding.menuEpisodeGroups.hasFocus() -> {
+                    focusEpisode()
+                    true
+                }
+                binding.menuSettingsTab.hasFocus() -> firstSetting?.requestFocus() == true
+                else -> false
+            }
+            else -> false
+        }
+    }
+
+    private fun focusEpisodeGroup(): Boolean {
+        if (!binding.menuEpisodeGroups.isShown) {
+            if (binding.menuEpisodeGrid.hasFocus()) return binding.menuEpisodesTab.requestFocus()
+            focusEpisode()
+            return true
+        }
+        binding.menuEpisodeGroups.setSelectedPosition(activeGroup)
+        return binding.menuEpisodeGroups.requestFocus()
+    }
+
+    private fun selectGroup(group: Int) {
+        if (group == activeGroup) return
+        val previousGroup = activeGroup
+        activeGroup = group
+        groups.notifyItemChanged(previousGroup, Unit)
+        groups.notifyItemChanged(group, Unit)
+        episodes.replace(episodesByGroup[group].orEmpty())
+        binding.menuEpisodeGrid.setSelectedPosition(episodes.focusPosition().coerceAtLeast(0))
+    }
+
     private fun focusEpisode() {
         val position = episodes.focusPosition()
         if (position < 0) {
-            binding.menuEpisodesTab.requestFocus()
+            if (!binding.menuEpisodeGroups.hasFocus()) binding.menuEpisodesTab.requestFocus()
             return
         }
         binding.menuEpisodeGrid.setSelectedPosition(position, ViewHolderTask { holder ->
@@ -250,9 +320,32 @@ internal class PlayerMenu(
 
     private fun points(value: Float) = context.resources.designPoints(value)
 
+    private inner class EpisodeGroupAdapter : RecyclerView.Adapter<EpisodeGroupAdapter.Holder>() {
+        inner class Holder(val tab: TextView) : RecyclerView.ViewHolder(tab)
+
+        override fun getItemCount(): Int = if (episodeCount == 0) 0 else (episodeCount - 1) / EPISODES_PER_GROUP + 1
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            Holder(inflater.inflate(R.layout.item_player_menu_group, parent, false) as TextView)
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val start = position * EPISODES_PER_GROUP + 1
+            val end = start + minOf(EPISODES_PER_GROUP - 1, episodeCount - start)
+            with(holder.tab) {
+                text = context.getString(R.string.series_episode_span, start, end)
+                contentDescription = context.getString(R.string.series_group_label, start, end)
+                isSelected = position == activeGroup
+                setOnFocusChangeListener { _, focused -> if (focused) selectGroup(position) }
+                setOnClickListener {
+                    selectGroup(position)
+                    focusEpisode()
+                }
+            }
+        }
+    }
+
     private inner class EpisodeAdapter : RecyclerView.Adapter<EpisodeAdapter.Holder>() {
         private var items = emptyList<SeriesEpisode>()
-        private var currentId: String? = null
 
         inner class Holder(val cell: TextView) : RecyclerView.ViewHolder(cell)
 
@@ -262,19 +355,22 @@ internal class PlayerMenu(
             notifyDataSetChanged()
         }
 
-        fun setCurrent(id: String?): SeriesEpisode? {
-            val before = items.indexOfFirst { it.video.id == currentId }
-            val index = items.indexOfFirst { it.video.id == id }
-            currentId = id
+        fun updateSelection(previousId: String?) {
+            val before = items.indexOfFirst { it.video.id == previousId }
+            val index = items.indexOfFirst { it.video.id == currentEpisodeId }
             if (before != index) {
-                if (before >= 0) notifyItemChanged(before)
-                if (index >= 0) notifyItemChanged(index)
+                if (before >= 0) notifyItemChanged(before, Unit)
+                if (index >= 0) notifyItemChanged(index, Unit)
             }
-            return items.getOrNull(index)
         }
 
-        fun focusPosition(): Int = items.indexOfFirst { it.playable && it.video.id == currentId }
+        fun focusPosition(): Int = items.indexOfFirst { it.playable && it.video.id == currentEpisodeId }
             .takeIf { it >= 0 } ?: items.indexOfFirst { it.playable }
+
+        fun isFirstFocusableRow(position: Int): Boolean {
+            val first = items.indexOfFirst { it.playable }
+            return position >= 0 && first >= 0 && position / EPISODE_COLUMNS == first / EPISODE_COLUMNS
+        }
 
         override fun getItemCount() = items.size
 
@@ -285,11 +381,10 @@ internal class PlayerMenu(
             val episode = items[position]
             with(holder.cell) {
                 text = episode.number.toString()
-                isSelected = episode.video.id == currentId
+                isSelected = episode.video.id == currentEpisodeId
                 isEnabled = episode.playable
                 isFocusable = episode.playable
                 isClickable = episode.playable
-                nextFocusUpId = if (position < 5) binding.menuEpisodesTab.id else View.NO_ID
                 contentDescription = context.getString(
                     when {
                         !episode.playable -> R.string.series_episode_unavailable

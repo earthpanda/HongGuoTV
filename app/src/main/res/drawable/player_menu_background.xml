@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/lantern_home_background" />
+    <solid android:color="#CC0D1110" />
     <corners android:radius="32pt" />
     <stroke android:width="1pt" android:color="@color/lantern_home_selected_surface" />
 </shape>
