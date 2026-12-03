@@ -125,13 +125,20 @@ internal class HongGuoAppApi(context: Context) {
         for (attempt in attempts) {
             try {
                 val renditions = attempt()
-                val urls = renditions
+                val playable = renditions
                     .filter { it.url.startsWith("https://") }
                     .sortedByDescending { it.quality }
+                val urls = playable
                     .flatMap { listOfNotNull(it.url, it.backupUrl) }
                     .distinct()
                 if (urls.isNotEmpty()) {
-                    Log.i(TAG, "取流成功 episode=$episodeId renditions=${renditions.size} urls=${urls.size}")
+                    // 加密片源的内容密钥与 URL 一起登记，供本地播放代理解密。
+                    for (rendition in playable) {
+                        val key = rendition.key ?: continue
+                        MediaContentKeys.put(rendition.url, key)
+                        rendition.backupUrl?.let { MediaContentKeys.put(it, key) }
+                    }
+                    Log.i(TAG, "取流成功 episode=$episodeId renditions=${renditions.size} urls=${urls.size} encrypted=${playable.count { it.key != null }}")
                     return urls
                 }
             } catch (problem: Exception) {
