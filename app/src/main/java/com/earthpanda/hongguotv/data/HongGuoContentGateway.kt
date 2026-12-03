@@ -1,7 +1,8 @@
 package com.earthpanda.hongguotv.data
 
-import android.util.Log
+import android.util.LruCache
 import com.earthpanda.hongguotv.contract.ContentGateway
+import com.earthpanda.hongguotv.hongguo.HongGuoAppApi
 import com.earthpanda.hongguotv.model.CommentPage
 import com.earthpanda.hongguotv.model.HistorySeries
 import com.earthpanda.hongguotv.model.RankingBoard
@@ -9,13 +10,16 @@ import com.earthpanda.hongguotv.model.SearchPage
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesEpisode
 import com.earthpanda.hongguotv.model.SeriesPage
-import com.earthpanda.hongguotv.model.SeriesPlaybackIssue
 import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.SeriesType
 import com.earthpanda.hongguotv.model.ShortVideo
 import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -25,13 +29,16 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal class HongGuoContentGateway(
     private val catalog: HongGuoHomeCatalog,
     private val demo: DemoContentGateway,
-    private val progressStore: PlaybackProgressStore,
+    private val progress: PlaybackProgressStore,
     private val episodeService: SeriesEpisodeService?,
+    private val appApi: HongGuoAppApi,
 ) : ContentGateway by demo {
-    private data class CachedDetail(val detail: SeriesDetail, val loadedAtNs: Long)
+    private data class SearchResults(val query: String, val series: List<SeriesSummary>)
+    private data class CachedDetail(val detail: SeriesDetail, val expiresAt: Long)
 
     private val loaded = linkedMapOf<String, SeriesSummary>()
-    private val details = linkedMapOf<String, CachedDetail>()
+    private val searchResults = LruCache<String, SearchResults>(8)
+    private val details = LruCache<String, CachedDetail>(50)
 
     override suspend fun recommendations(page: Int) = remember(catalog.recommendations(page))
 
@@ -43,18 +50,29 @@ internal class HongGuoContentGateway(
 
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String): SearchPage {
         val term = keyword.trim()
-        val matches = synchronized(loaded) { loaded.values.filter { it.title.contains(term, ignoreCase = true) } }
+        if (term.isEmpty()) return SearchPage(emptyList(), 0, false, "", "")
+        val (id, matches) = if (cursor == 0L) {
+            val suggestions = catalog.searchSuggestions(term)
+            val cached = synchronized(loaded) { loaded.values.filter { it.title.contains(term, ignoreCase = true) } }
+            val results = (suggestions.filter { it.title.contains(term, ignoreCase = true) } + cached)
+                .distinctBy(SeriesSummary::id)
+            val id = UUID.randomUUID().toString()
+            searchResults.put(id, SearchResults(term, results))
+            id to results
+        } else {
+            val existing = searchResults.get(searchId)?.takeIf { it.query == term }
+                ?: throw IOException("搜索结果已过期，请重新搜索")
+            searchId to existing.series
+        }
         val start = cursor.coerceIn(0, matches.size.toLong()).toInt()
         val end = (start + 40).coerceAtMost(matches.size)
-        return SearchPage(matches.subList(start, end), end.toLong(), end < matches.size, "", "")
+        return SearchPage(matches.subList(start, end), end.toLong(), end < matches.size, id, "")
     }
 
     override suspend fun seriesDetail(seriesId: String): SeriesDetail {
         if (seriesId.startsWith("demo-")) return demo.seriesDetail(seriesId)
-        synchronized(details) { details[seriesId] }?.let {
-            if (it.detail.episodes.isNotEmpty() && System.nanoTime() - it.loadedAtNs < DIRECTORY_TTL_NS) return it.detail
-        }
-        val (row, directory) = coroutineScope {
+        details.get(seriesId)?.let { if (System.nanoTime() < it.expiresAt) return it.detail }
+        val (row, appEpisodeIds, serviceDirectory) = coroutineScope {
             val website = async {
                 try {
                     catalog.detailPage(seriesId).takeIf { it.text("series_id") == seriesId }
@@ -62,66 +80,100 @@ internal class HongGuoContentGateway(
                     null
                 }
             }
-            val service = async {
+            // 参考项目的完整分集目录：匿名注册设备 + 签名请求 App 接口。
+            val appDirectory = async {
                 try {
-                    episodeService?.directory(seriesId)
-                } catch (error: IOException) {
-                    Log.w(LOG_TAG, "directory failed type=${error.javaClass.simpleName}")
+                    withContext(Dispatchers.IO) { appApi.directory(seriesId, 0) }
+                } catch (_: Exception) {
                     null
                 }
             }
-            website.await() to service.await()
+            val directory = async {
+                try {
+                    episodeService?.directory(seriesId)
+                } catch (_: IOException) {
+                    null
+                }
+            }
+            Triple(website.await(), appDirectory.await(), directory.await())
         }
-        val title = row?.text("series_name")?.takeIf(String::isNotBlank) ?: directory?.title
+        val title = row?.text("series_name")?.takeIf(String::isNotBlank)
+            ?: serviceDirectory?.title
             ?: throw IOException("红果剧集详情暂不可用")
-        val count = ((row?.get("episode_cnt") as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
-        val fullEpisodes = directory?.episodes.orEmpty().takeIf { it.size >= count }.orEmpty()
-        Log.i(
-            LOG_TAG,
-            "detail sourceConfigured=${episodeService != null} declared=$count " +
-                "directory=${directory?.episodes?.size ?: 0} playable=${fullEpisodes.count { it.playable }}",
-        )
+        val listedCount = (row?.get("episode_cnt") as? JsonPrimitive)?.intOrNull ?: 0
         val series = SeriesSummary(
             id = seriesId,
             title = title,
-            coverUrl = row?.text("series_cover")?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString() ?: directory?.cover,
-            episodeCount = maxOf(count, fullEpisodes.size),
+            coverUrl = row?.text("series_cover")?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString() ?: serviceDirectory?.cover,
+            episodeCount = maxOf(
+                listedCount,
+                appEpisodeIds?.size ?: 0,
+                serviceDirectory?.episodes?.lastOrNull()?.number ?: 0,
+            ),
         )
-        val episodes = fullEpisodes.map { episode ->
-            SeriesEpisode(
-                number = episode.number,
-                video = ShortVideo(
-                    id = "$seriesId:full:${episode.id}",
-                    description = "$title ${episode.title.ifBlank { "第 ${episode.number} 集" }}",
-                    authorName = "",
-                    authorSecUid = "",
-                    authorAvatarUrl = null,
-                    playUrls = emptyList(),
-                    coverUrl = series.coverUrl,
-                    durationMs = 0,
-                    likeCount = 0,
-                    commentCount = 0,
-                    seriesId = seriesId,
-                ),
-                playable = episode.playable,
-            )
+        val episodes = when {
+            // App 目录返回的是真实分集 ID，播放时再据此取播放模型。
+            !appEpisodeIds.isNullOrEmpty() -> appEpisodeIds.mapIndexed { index, id ->
+                SeriesEpisode(
+                    number = index + 1,
+                    video = ShortVideo(
+                        id = "$seriesId:full:$id",
+                        description = "$title 第 ${index + 1} 集",
+                        authorName = "",
+                        authorSecUid = "",
+                        authorAvatarUrl = null,
+                        playUrls = emptyList(),
+                        coverUrl = series.coverUrl,
+                        durationMs = 0,
+                        likeCount = 0,
+                        commentCount = 0,
+                        seriesId = seriesId,
+                    ),
+                    playable = true,
+                )
+            }
+            serviceDirectory != null -> serviceDirectory.episodes.map { episode ->
+                SeriesEpisode(
+                    number = episode.number,
+                    video = ShortVideo(
+                        id = "$seriesId:full:${episode.id}",
+                        description = "$title ${episode.title.ifBlank { "第 ${episode.number} 集" }}",
+                        authorName = "",
+                        authorSecUid = "",
+                        authorAvatarUrl = null,
+                        playUrls = listOfNotNull(episode.mediaUrl),
+                        coverUrl = series.coverUrl,
+                        durationMs = 0,
+                        likeCount = 0,
+                        commentCount = 0,
+                        seriesId = seriesId,
+                    ),
+                    playable = episode.playable,
+                )
+            }
+            else -> emptyList()
         }
         return SeriesDetail(
             summary = series,
-            synopsis = row?.text("series_intro")?.takeIf(String::isNotBlank) ?: directory?.description.orEmpty(),
+            synopsis = row?.text("series_intro")?.takeIf(String::isNotBlank) ?: serviceDirectory?.description.orEmpty(),
             episodes = episodes,
-            playbackIssue = when {
-                count == 0 || fullEpisodes.isNotEmpty() -> null
-                episodeService == null -> SeriesPlaybackIssue.SOURCE_NOT_CONFIGURED
-                else -> SeriesPlaybackIssue.DIRECTORY_UNAVAILABLE
-            },
+            tags = (row?.get("tags") as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) },
+            recordNumber = row?.text("record_number").orEmpty(),
+            seasonGroupId = (row?.get("season_info") as? JsonObject)?.text("series_group_id").orEmpty(),
+            episodeDirectoryUnavailable = listedCount > 0 && episodes.isEmpty(),
         ).also { detail ->
-            synchronized(details) {
-                if (details.size >= 50 && seriesId !in details) details.remove(details.keys.first())
-                details[seriesId] = CachedDetail(detail, System.nanoTime())
+            if (!detail.episodeDirectoryUnavailable) {
+                details.put(seriesId, CachedDetail(detail, System.nanoTime() + DIRECTORY_TTL_NS))
             }
         }
     }
+
+    override suspend fun relatedSeries(detail: SeriesDetail): List<SeriesSummary> =
+        catalog.relatedSeasons(detail.summary, detail.seasonGroupId)
+
+    override suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> =
+        if (detail.summary.id.startsWith("demo-")) demo.seriesAuthorWorks(detail) else emptyList()
 
     override fun supportsEpisodeSocial(video: ShortVideo): Boolean = video.id.startsWith("demo-")
 
@@ -133,29 +185,23 @@ internal class HongGuoContentGateway(
 
     override suspend fun episodePlayback(seriesId: String, episodeId: String): List<String> {
         if (seriesId.startsWith("demo-")) return demo.episodePlayback(seriesId, episodeId)
-        val detail = synchronized(details) { details[seriesId]?.detail } ?: seriesDetail(seriesId)
-        val episode = detail.episodes.firstOrNull { it.playable && it.video.id == episodeId } ?: return emptyList()
-        val service = episodeService ?: return emptyList()
-        return try {
-            val url = service.mediaUrl(episodeId.substringAfterLast(':'))
-            Log.i(LOG_TAG, "media resolved episode=${episode.number}")
-            listOf(url)
-        } catch (error: IOException) {
-            Log.w(LOG_TAG, "media failed episode=${episode.number} type=${error.javaClass.simpleName}")
-            throw error
-        }
+        val detail = details.get(seriesId)?.detail ?: seriesDetail(seriesId)
+        if (detail.episodes.none { it.playable && it.video.id == episodeId }) return emptyList()
+        val rawId = episodeId.substringAfterLast(':')
+        episodeService?.let { return listOf(it.mediaUrl(rawId)) }
+        return withContext(Dispatchers.IO) { appApi.playbackUrls(rawId) }
     }
 
     override suspend fun saveLocalProgress(video: ShortVideo, positionMs: Long, durationMs: Long) {
-        if (video.seriesId?.startsWith("demo-") != false) {
+        val seriesId = video.seriesId
+        if (seriesId == null || seriesId.startsWith("demo-")) {
             demo.saveLocalProgress(video, positionMs, durationMs)
             return
         }
-        val detail = synchronized(details) { details[video.seriesId]?.detail }
-        val historySeries = detail?.let { series ->
-            series.episodes.firstOrNull { it.video.id == video.id }?.let { HistorySeries(series.summary, it.number) }
-        }
-        progressStore.save(video, positionMs, durationMs, historySeries)
+        val detail = details.get(seriesId)?.detail
+        val episode = detail?.episodes?.firstOrNull { it.video.id == video.id }
+        val history = if (detail != null && episode != null) HistorySeries(detail.summary, episode.number) else null
+        progress.save(video, positionMs, durationMs, history)
     }
 
     private fun remember(page: SeriesPage): SeriesPage {
@@ -168,7 +214,6 @@ internal class HongGuoContentGateway(
     private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
     private companion object {
-        const val LOG_TAG = "SeriesContent"
         const val DIRECTORY_TTL_NS = 30_000_000_000L
     }
 }
