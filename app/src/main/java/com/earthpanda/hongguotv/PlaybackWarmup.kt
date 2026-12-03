@@ -6,6 +6,7 @@ import java.io.Closeable
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaCodecList
+import android.os.SystemClock
 import android.view.Surface
 import com.ai.playback.AndroidPlayer
 import com.ai.playback.CommandResult
@@ -15,9 +16,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val SHORT_VIDEO_BUFFER_TARGET_MS = 1_500
+internal const val RECENT_PLAYBACK_SOURCE_MS = 15_000L
 
 /** Owns the next item's route and, when supported, a prepared playback session. */
-internal class PlaybackWarmup(val itemId: String, val urls: List<String>, val bridge: MediaProxy) : Closeable {
+internal class PlaybackWarmup(
+    val itemId: String,
+    val urls: List<String>,
+    val resolvedAtMs: Long,
+    val bridge: MediaProxy,
+) : Closeable {
+    fun isRecent() = SystemClock.elapsedRealtime() - resolvedAtMs < RECENT_PLAYBACK_SOURCE_MS
+
     @Volatile var warmed: Boolean = false
         private set
     private var standbyPlayer: AndroidPlayer? = null
