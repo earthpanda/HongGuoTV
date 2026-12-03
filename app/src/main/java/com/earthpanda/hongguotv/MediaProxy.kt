@@ -59,7 +59,7 @@ internal class MediaProxy(private val upstream: String,
     private val routeIds = ConcurrentHashMap<String, String>()
     private val rootRoute = Route(upstream)
     private val client = mediaHttpClient
-    private class Crypto(val total: Long, val prepared: MediaCryptoPort.Prepared, val contentType: String)
+    private class Crypto(val total: Long, val prepared: MediaCryptoPort.Prepared, val contentType: String, val validator: Pair<String, String>?)
     private val cryptoLock = Any()
     @Volatile private var crypto: Crypto? = null
     @Volatile private var cryptoUnavailable = false
@@ -120,7 +120,7 @@ internal class MediaProxy(private val upstream: String,
             if (key != null && route === rootRoute) {
                 val state = encryptedState(key)
                 if (state != null) {
-                    serveEncrypted(output, state, key, range, parts[0] == "HEAD", route)
+                    serveEncrypted(output, state, key, range, ifRange, parts[0] == "HEAD", route)
                     return
                 }
             }
@@ -273,7 +273,7 @@ internal class MediaProxy(private val upstream: String,
         }
     }
 
-    private class Probe(val total: Long, val first: ByteArray, val contentType: String)
+    private class Probe(val total: Long, val first: ByteArray, val contentType: String, val validator: Pair<String, String>?)
 
     /** 首次请求时准备 CENC 索引；失败后固定走原明文链路，避免每次请求都重试。 */
     private fun encryptedState(key: ByteArray): Crypto? {
@@ -309,7 +309,9 @@ internal class MediaProxy(private val upstream: String,
                     ?: throw IOException("unknown media size")
             }
             val stream = it.body?.byteStream() ?: throw IOException("empty body")
-            Probe(total, readUpTo(stream, minOf(total, ENCRYPTED_PROBE_BYTES.toLong()).toInt()), contentType)
+            val validator = it.header("ETag")?.takeUnless { e -> e.startsWith("W/", ignoreCase = true) }?.let { e -> "ETag" to e }
+                ?: it.header("Last-Modified")?.let { m -> "Last-Modified" to m }
+            Probe(total, readUpTo(stream, minOf(total, ENCRYPTED_PROBE_BYTES.toLong()).toInt()), contentType, validator)
         }
     }
 
@@ -322,31 +324,38 @@ internal class MediaProxy(private val upstream: String,
         val prepared = MediaCryptoPort.prepare(header, key)
         if (prepared.samples.any { it.end > probe.total }) throw IOException("sample beyond media size")
         android.util.Log.i("LanternMediaProxy", "encrypted prepared samples=${prepared.samples.size} total=${probe.total}")
-        return Crypto(probe.total, prepared, probe.contentType)
+        return Crypto(probe.total, prepared, probe.contentType, probe.validator)
     }
 
     /** 把一段明文范围映射回上游密文范围，逐块解密后写给播放器。 */
     private fun serveEncrypted(output: java.io.OutputStream, state: Crypto, key: ByteArray,
-        range: String?, head: Boolean, route: Route) {
+        range: String?, ifRange: String?, head: Boolean, route: Route) {
         val total = state.total
+        fun unsatisfiable() {
+            output.write("HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\nContent-Range: bytes */$total\r\nContent-Length: 0\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            output.flush()
+        }
         var start = 0L
         var end = total - 1
-        if (range != null) {
-            val match = Regex("bytes=(\\d*)-(\\d*)").matchEntire(range)
-            if (match == null) { writeError(output, 416); return }
+        // 带 If-Range 时，仅当媒体版本一致才按 Range 返回 206，否则回退完整 200。
+        val versionMatches = ifRange == null || ifRange == state.validator?.second
+        val partial = range != null && versionMatches
+        if (partial) {
+            val match = Regex("bytes=(\\d*)-(\\d*)").matchEntire(range!!)
+            if (match == null) { unsatisfiable(); return }
             val first = match.groupValues[1]
             val last = match.groupValues[2]
             if (first.isEmpty()) {
                 val suffix = last.toLongOrNull() ?: 0L
-                if (suffix <= 0) { writeError(output, 416); return }
+                if (suffix <= 0) { unsatisfiable(); return }
                 start = maxOf(0L, total - suffix)
             } else {
                 start = first.toLongOrNull() ?: 0L
                 if (last.isNotEmpty()) end = minOf(last.toLongOrNull() ?: end, total - 1)
             }
-            if (start >= total || start > end) { writeError(output, 416); return }
+            if (start >= total || start > end) { unsatisfiable(); return }
         }
-        val status = if (range == null) 200 else 206
+        val status = if (partial) 206 else 200
         val length = end - start + 1
         val reason = if (status == 200) "OK" else "Partial Content"
         val headers = buildString {
@@ -356,6 +365,7 @@ internal class MediaProxy(private val upstream: String,
             append("Content-Length: $length\r\n")
             append("Accept-Ranges: bytes\r\n")
             if (status == 206) append("Content-Range: bytes $start-$end/$total\r\n")
+            state.validator?.let { (name, value) -> append("$name: $value\r\n") }
             append("\r\n")
         }
         output.write(headers.toByteArray(Charsets.US_ASCII))
