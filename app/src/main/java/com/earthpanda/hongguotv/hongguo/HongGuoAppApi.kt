@@ -297,7 +297,17 @@ internal class HongGuoAppApi(context: Context) {
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val body = response.body ?: throw IOException("响应为空")
             val text = body.string()
-            if (text.isBlank()) throw IOException("响应为 0 字节")
+            if (text.isBlank()) {
+                val networkResponse = response.networkResponse ?: response
+                Log.w(
+                    TAG,
+                    "空白响应 code=${response.code} protocol=${response.protocol} " +
+                        "contentLength=${networkResponse.header("Content-Length") ?: "unknown"} " +
+                        "contentEncoding=${networkResponse.header("Content-Encoding") ?: "identity"} " +
+                        "textLength=${text.length} elapsedMs=${response.receivedResponseAtMillis - response.sentRequestAtMillis}",
+                )
+                throw IOException("响应为空白")
+            }
             Log.i(TAG, "HTTP ${response.code} ${request.url.encodedPath} ${text.length}B")
             return text
         }
