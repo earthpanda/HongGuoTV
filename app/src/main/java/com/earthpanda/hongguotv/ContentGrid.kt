@@ -6,10 +6,10 @@ import androidx.recyclerview.widget.RecyclerView
 import android.view.View
 import android.view.KeyEvent
 
-internal fun VerticalGridView.configureContentGrid(rows: Boolean = false, ranking: Boolean = false) {
+internal fun VerticalGridView.configureContentGrid(rows: Boolean = false) {
     setContentGridColumns(rows)
     val edge = resources.getDimensionPixelSize(R.dimen.lantern_content_grid_inset)
-    setPadding(edge, resources.designPoints(if (ranking) 20f else 12f), edge, resources.designPoints(12f))
+    setPadding(edge, resources.designPoints(24f), edge, resources.designPoints(12f))
     clipChildren = false
     clipToPadding = false
     itemAnimator = null
@@ -119,17 +119,11 @@ internal fun VerticalGridView.setContentGridColumns(
     setVerticalSpacing(gap)
 }
 
-internal fun View.contentGrid(): VerticalGridView? {
+internal fun View.contentGridScrollBehavior(): TvGridScrollBehavior? {
     var ancestor = parent
     while (ancestor != null && ancestor !is VerticalGridView) ancestor = ancestor.parent
-    return ancestor as? VerticalGridView
+    return (ancestor as? VerticalGridView)?.scrollBehavior()
 }
-
-internal fun View.contentGridScrollBehavior() = contentGrid()?.scrollBehavior()
-
-internal fun VerticalGridView.deferCardFocusEffects(): Boolean =
-    scrollState != RecyclerView.SCROLL_STATE_IDLE ||
-        scrollBehavior()?.let { it.isHeld || it.isRecentlyNavigated } == true
 
 internal fun VerticalGridView.requestContentCovers() {
     (getTag(R.id.content_grid_cover_request) as? Runnable)?.run()
@@ -142,26 +136,23 @@ internal fun VerticalGridView.onContentGridKey(event: KeyEvent) {
         KeyEvent.ACTION_DOWN -> {
             val vertical = event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
             if (event.repeatCount == 0) {
-                if (behavior.restoreHeldColumn) cancelContentGridKey()
+                if (behavior.suppressFocusVisuals) cancelContentGridKey()
                 behavior.startColumn = if (vertical) focusedHomeRow()?.cards?.indexOfFirst { it.root.hasFocus() }
                     ?.takeIf { it >= 0 } else null
             }
             behavior.onKeyDown(event)
-            val holder = findFocus()?.let(::findContainingViewHolder)
-            val focused = when (holder) {
-                is HomeRowAdapter.Holder -> holder.cards.firstOrNull { it.root.hasFocus() }
-                is VideoAdapter.Holder -> holder.card
-                else -> null
-            }
-            focused?.deferFocusEffects()
-            if (behavior.isHeld && holder is HomeRowAdapter.Holder && !behavior.restoreHeldColumn) {
-                behavior.restoreHeldColumn = true
-                behavior.focusRestoreAttempts = 0
-                behavior.focusRestoreVersion++
+            if (behavior.isHeld && !behavior.suppressFocusVisuals) {
+                val focused = focusedHomeRow()?.cards?.firstOrNull { it.root.hasFocus() }
+                if (focused != null) {
+                    behavior.suppressFocusVisuals = true
+                    behavior.focusRestoreAttempts = 0
+                    behavior.focusRestoreVersion++
+                    focused.setFocusVisual(focused = false, animate = false)
+                }
             }
         }
         KeyEvent.ACTION_UP -> {
-            if (behavior.onKeyUp(event.keyCode) && behavior.restoreHeldColumn) {
+            if (behavior.onKeyUp(event.keyCode) && behavior.suppressFocusVisuals) {
                 scheduleHeldFocusRestore(behavior)
             }
             requestContentCovers()
@@ -179,7 +170,7 @@ private fun VerticalGridView.focusedHomeRow(): HomeRowAdapter.Holder? {
 }
 
 private fun VerticalGridView.scheduleHeldFocusRestore(behavior: TvGridScrollBehavior) {
-    if (!behavior.restoreHeldColumn || behavior.isHeld || scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+    if (!behavior.suppressFocusVisuals || behavior.isHeld || scrollState != RecyclerView.SCROLL_STATE_IDLE) return
     val version = ++behavior.focusRestoreVersion
     // Leanback can still be delivering the last pending move when it first reports idle.
     postOnAnimationDelayed({
@@ -221,7 +212,7 @@ private fun VerticalGridView.restoreHeldFocus(behavior: TvGridScrollBehavior, ve
             return@postOnAnimation
         }
         behavior.startColumn = null
-        behavior.restoreHeldColumn = false
+        behavior.suppressFocusVisuals = false
         target.setFocusVisual(focused = true, animate = true)
     }
 }
@@ -237,8 +228,8 @@ internal fun VerticalGridView.cancelContentGridKey() {
     behavior.clearHeldKey()
     behavior.startColumn = null
     behavior.focusRestoreVersion++
-    if (behavior.restoreHeldColumn) {
-        behavior.restoreHeldColumn = false
+    if (behavior.suppressFocusVisuals) {
+        behavior.suppressFocusVisuals = false
         focusedHomeRow()?.cards?.firstOrNull { it.root.hasFocus() }?.let {
             it.setFocusVisual(focused = true, animate = false)
         }

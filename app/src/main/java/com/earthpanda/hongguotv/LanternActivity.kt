@@ -492,14 +492,14 @@ class LanternActivity : DesignPointsActivity() {
     private fun createCatalogGrid(): VerticalGridView {
         val grid = layoutInflater.inflate(R.layout.view_catalog_grid, binding.homeGridHost, false) as VerticalGridView
         grid.id = View.generateViewId()
-        grid.configureHomeGrid(ranking = section.isRanking)
+        grid.configureHomeGrid()
         grid.adapter = HomeRowAdapter(::playCard, ranking = section.isRanking)
         binding.homeGridHost.addView(grid, 1)
         return grid
     }
 
-    private fun VerticalGridView.configureHomeGrid(ranking: Boolean = false) {
-        configureContentGrid(rows = true, ranking = ranking)
+    private fun VerticalGridView.configureHomeGrid() {
+        configureContentGrid(rows = true)
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (recyclerView === activeGrid && newState == RecyclerView.SCROLL_STATE_IDLE) {
@@ -682,7 +682,9 @@ internal fun configureCardFocus(
     }
     root.setOnFocusChangeListener { view, focused ->
         val behavior = view.contentGridScrollBehavior()
-        showFocus(focused, behavior?.isSinglePress != false)
+        if (behavior?.suppressFocusVisuals != true) {
+            showFocus(focused, behavior?.isSinglePress != false)
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package com.earthpanda.hongguotv
 
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -28,21 +29,10 @@ internal class HomeRowAdapter(
 ) : RecyclerView.Adapter<HomeRowAdapter.Holder>() {
     private val columns = VIDEO_GRID_COLUMNS
     private data class Row(val index: Int, val cards: List<CardItem>)
-    private data class CardChanges(val mask: Int)
 
     private val differ = AsyncListDiffer(this, object : DiffUtil.ItemCallback<Row>() {
         override fun areItemsTheSame(oldItem: Row, newItem: Row) = oldItem.index == newItem.index
         override fun areContentsTheSame(oldItem: Row, newItem: Row) = oldItem == newItem
-
-        override fun getChangePayload(oldItem: Row, newItem: Row): CardChanges {
-            var mask = 0
-            for (column in 0 until maxOf(oldItem.cards.size, newItem.cards.size)) {
-                if (oldItem.cards.getOrNull(column) != newItem.cards.getOrNull(column)) {
-                    mask = mask or (1 shl column)
-                }
-            }
-            return CardChanges(mask)
-        }
     })
     private var latest = emptyList<CardItem>()
     private val precreatedCards = ArrayDeque<Card>()
@@ -64,6 +54,7 @@ internal class HomeRowAdapter(
         val tile: VideoTile,
         private val title: TextView,
         private val cover: CardCoverState,
+        private val focusRing: Drawable?,
         private val normalTitleColor: Int,
         private val focusedTitleColor: Int,
         private val showHeat: Boolean,
@@ -71,39 +62,16 @@ internal class HomeRowAdapter(
         private var boundItem: CardItem? = null
         private var detailsPending = false
         private var showsFocus = false
-        private var showsFocusEffects = false
-        private val restoreFocusEffects = object : Runnable {
-            override fun run() {
-                if (!root.hasFocus() || !root.isShown) return
-                if (root.contentGrid()?.deferCardFocusEffects() == true) {
-                    root.postDelayed(this, 100L)
-                } else {
-                    setFocusEffects(visible = true, animate = true)
-                }
-            }
-        }
 
         fun setFocusVisual(focused: Boolean, animate: Boolean) {
-            root.removeCallbacks(restoreFocusEffects)
             if (showsFocus != focused) {
                 showsFocus = focused
+                tile.foreground = if (focused) focusRing else null
                 title.setTextColor(if (focused) focusedTitleColor else normalTitleColor)
+                title.ellipsize = if (focused) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
+                title.isSelected = focused
             }
-            val deferred = focused && root.contentGrid()?.deferCardFocusEffects() == true
-            setFocusEffects(visible = focused && !deferred, animate = focused && animate)
-            if (deferred) root.postDelayed(restoreFocusEffects, 100L)
-        }
-
-        fun deferFocusEffects() {
-            if (showsFocusEffects) setFocusVisual(focused = true, animate = false)
-        }
-
-        private fun setFocusEffects(visible: Boolean, animate: Boolean) {
-            if (showsFocusEffects == visible) return
-            showsFocusEffects = visible
-            title.ellipsize = if (visible) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
-            title.isSelected = visible
-            applyCardFocus(tile, focused = visible, animate = animate)
+            applyCardFocus(tile, focused, animate)
         }
 
         fun bind(item: CardItem?) {
@@ -205,7 +173,6 @@ internal class HomeRowAdapter(
             val tile = VideoTile(context).apply {
                 id = R.id.tile
                 setBackgroundResource(R.drawable.lantern_video_card_placeholder)
-                foreground = context.getDrawable(R.drawable.lantern_video_card_border)
                 isDuplicateParentStateEnabled = true
             }
             val cover = ImageView(context).apply {
@@ -247,6 +214,7 @@ internal class HomeRowAdapter(
             })
             return Card(
                 root, tile, title, CardCoverState(cover),
+                context.getDrawable(R.drawable.lantern_video_card_border),
                 titleColors.defaultColor, titleColors.getColorForState(focusedState, titleColors.defaultColor),
                 showHeat,
             ).also { configureCardFocus(root, tile, it::setFocusVisual) }
@@ -299,22 +267,9 @@ internal class HomeRowAdapter(
     override fun getItemCount() = differ.currentList.size
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        bindCards(holder, position, (1 shl columns) - 1)
-    }
-
-    override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isEmpty() || payloads.any { it !is CardChanges }) {
-            onBindViewHolder(holder, position)
-            return
-        }
-        val mask = payloads.fold(0) { combined, payload -> combined or (payload as CardChanges).mask }
-        bindCards(holder, position, mask)
-    }
-
-    private fun bindCards(holder: Holder, position: Int, mask: Int) {
         val items = differ.currentList[position].cards
         holder.cards.forEachIndexed { index, card ->
-            if (mask and (1 shl index) != 0) card.bind(items.getOrNull(index))
+            card.bind(items.getOrNull(index))
         }
         scheduleAttachedCover(holder)
     }
