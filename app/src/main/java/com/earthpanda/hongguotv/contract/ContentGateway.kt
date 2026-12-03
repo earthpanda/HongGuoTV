@@ -19,7 +19,6 @@ import com.earthpanda.hongguotv.model.VideoPage
 /** UI-facing data contract. Reads do not mutate account data; writes require an explicit call. */
 interface ContentGateway {
     suspend fun recommendations(page: Int): SeriesPage
-    suspend fun recommendationPreview(seriesId: String): String? = null
     suspend fun series(type: SeriesType, cursor: Long = 0): SeriesPage
     suspend fun ranking(cursor: Long = 0, board: RankingBoard = RankingBoard.HOT): SeriesPage
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage

@@ -7,7 +7,6 @@ import com.earthpanda.hongguotv.data.SeriesPlaybackRepository
 import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.model.LiveRoom
 import com.earthpanda.hongguotv.model.SeriesDetail
-import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.model.ShortVideo
 import kotlinx.coroutines.CancellationException
@@ -56,11 +55,6 @@ internal class PlaybackDataViewModel(
         val cards = queue.videos.map { checkNotNull(cardForVideo(it)) }
         return SeriesPlaybackQueue(queue.detail, cards, queue.selectedIndex)
     }
-
-    suspend fun recommendationPreview(series: SeriesSummary): CardItem? =
-        api.recommendationPreview(series.id)?.let { url ->
-            CardItem("${series.id}:preview", series.title, "", series.coverUrl, url, series = series)
-        }
 
     fun setQueue(queue: List<CardItem>, selectedIndex: Int, detail: SeriesDetail?) {
         seriesDetail = detail

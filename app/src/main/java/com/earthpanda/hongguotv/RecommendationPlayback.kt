@@ -7,7 +7,6 @@ import android.widget.Toast
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.earthpanda.hongguotv.databinding.ActivityTvPlayerBinding
-import com.earthpanda.hongguotv.data.SeriesPlaybackUnavailable
 import com.earthpanda.hongguotv.model.SeriesSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -28,8 +27,7 @@ internal class RecommendationPlayback(
     tabsHaveFocus: () -> Boolean,
 ) {
     private data class PreparedRecommendation(
-        val item: CardItem,
-        val queue: SeriesPlaybackQueue?,
+        val queue: SeriesPlaybackQueue,
         val preparedAtMs: Long,
     ) {
         fun isRecent() = SystemClock.elapsedRealtime() - preparedAtMs < 30_000L
@@ -52,7 +50,6 @@ internal class RecommendationPlayback(
     private var watchingSeries = false
     private var pendingPageSkip: Boolean? = null
     private var load: Job? = null
-    private var seriesLoad: Job? = null
     private var fullQueue: SeriesPlaybackQueue? = null
     private var prefetchedCovers = emptySet<String>()
     private val adjacentRecommendations = mutableMapOf<String, Deferred<PreparedRecommendation?>>()
@@ -98,7 +95,6 @@ internal class RecommendationPlayback(
         } else {
             pendingPageSkip = null
             load?.cancel()
-            seriesLoad?.cancel()
             cancelAdjacentRecommendations()
             player.suspendEmbedded()
             if (!playing) status.isVisible = false
@@ -133,7 +129,6 @@ internal class RecommendationPlayback(
 
     fun release() {
         load?.cancel()
-        seriesLoad?.cancel()
         cancelAdjacentRecommendations()
         player.release()
     }
@@ -165,7 +160,6 @@ internal class RecommendationPlayback(
         cancelAdjacentRecommendations()
         index = target
         load?.cancel()
-        seriesLoad?.cancel()
         fullQueue = null
         playing = false
         player.prepareItem(series.coverUrl)
@@ -179,22 +173,25 @@ internal class RecommendationPlayback(
                 browse(1, skipUnavailable = true)
                 return@launch
             }
-            val (item, queue) = prepared
+            val queue = prepared.queue
             fullQueue = queue
             playing = true
             status.isVisible = false
             player.start()
-            player.playQueue(listOf(item), 0, browsing = true, detail = queue?.detail)
+            player.playQueue(listOf(queue.items[queue.index]), 0, browsing = true, detail = queue.detail)
         }.also { it.invokeOnCompletion { adjacent?.cancel() } }
         home.requestMore(index)
     }
 
     private suspend fun prepareRecommendation(series: SeriesSummary): PreparedRecommendation? {
-        val queue = contentOrNull { data.readSeriesQueue(series.id) }
-        val item = queue?.items?.get(queue.index)
-            ?: contentOrNull { data.recommendationPreview(series) }
-            ?: return null
-        return PreparedRecommendation(item, queue, SystemClock.elapsedRealtime())
+        val queue = try {
+            data.readSeriesQueue(series.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        return PreparedRecommendation(queue, SystemClock.elapsedRealtime())
     }
 
     private fun prepareAdjacentRecommendations() {
@@ -233,37 +230,13 @@ internal class RecommendationPlayback(
     }
 
     private fun watchSeries(episodeId: String? = player.currentItemId) {
-        if (!playing || watchingSeries || seriesLoad?.isActive == true) return
-        val series = page.cards.getOrNull(index)?.series ?: return
+        if (!playing || watchingSeries) return
+        val queue = fullQueue ?: return
         pendingPageSkip = null
-        seriesLoad = activity.lifecycleScope.launch {
-            val queue = try {
-                fullQueue ?: data.readSeriesQueue(series.id)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SeriesPlaybackUnavailable) {
-                toast(R.string.series_no_episodes)
-                return@launch
-            } catch (_: Exception) {
-                toast(R.string.series_playback_error)
-                return@launch
-            }
-            ensureActive()
-            val target = queue.items.indexOfFirst { it.id == episodeId }.takeIf { it >= 0 }
-                ?: queue.index
-            fullQueue = queue
-            watchingSeries = true
-            cancelAdjacentRecommendations()
-            player.playQueue(queue.items, target, detail = queue.detail)
-        }
-    }
-
-    private suspend fun <T> contentOrNull(read: suspend () -> T): T? = try {
-        read()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
+        val target = queue.items.indexOfFirst { it.id == episodeId }.takeIf { it >= 0 } ?: queue.index
+        watchingSeries = true
+        cancelAdjacentRecommendations()
+        player.playQueue(queue.items, target, detail = queue.detail)
     }
 
     private fun toast(message: Int) {

@@ -130,16 +130,6 @@ internal class HongGuoHomeCatalog(
             ?: throw IOException("红果剧集详情暂不可用")
     }
 
-    suspend fun recommendationPreview(seriesId: String): String? {
-        require(SERIES_ID.matches(seriesId))
-        val html = readPageHtml(requireNotNull(site.resolve("player/$seriesId")))
-        return VIDEO_JSON_LD.findAll(html).firstNotNullOfOrNull { match ->
-            val video = runCatching { Json.parseToJsonElement(match.groupValues[1]).objectValue() }.getOrNull()
-            if (video?.text("@type") == "VideoObject") video.text("contentUrl").takeIf { it.startsWith("https://") }
-            else null
-        }
-    }
-
     suspend fun searchSuggestions(query: String): List<SeriesSummary> =
         findSeries("incent_resource/suggestion", "suggest_list", query, "app_id" to "8662", "count" to "50")
 
@@ -239,7 +229,6 @@ internal class HongGuoHomeCatalog(
     private fun JsonObject.int(key: String) = (this[key] as? JsonPrimitive)?.intOrNull
 
     private companion object {
-        val VIDEO_JSON_LD = Regex("""<script\b[^>]*\btype=["']application/ld\+json["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
         const val CATEGORY_CACHE_LIFETIME_NS = 60_000_000_000L
         val SERIES_ID = Regex("[0-9]{1,30}")
         val SEASON_SUFFIX = Regex("""[\s:：·\-]*第?([0-9零〇一二两三四五六七八九十百]+)[季部]\s*(?:[（(]?完结篇[）)]?)?$""")

@@ -42,8 +42,6 @@ internal class HongGuoContentGateway(
 
     override suspend fun recommendations(page: Int) = remember(catalog.recommendations(page))
 
-    override suspend fun recommendationPreview(seriesId: String) = catalog.recommendationPreview(seriesId)
-
     override suspend fun series(type: SeriesType, cursor: Long) = remember(catalog.series(type, cursor))
 
     override suspend fun ranking(cursor: Long, board: RankingBoard) = remember(catalog.ranking(cursor, board))
