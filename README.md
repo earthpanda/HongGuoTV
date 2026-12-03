@@ -2,7 +2,7 @@
 
 Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。剧单使用每行七张的竖版海报卡片。
 
-推荐、分类和榜单读取红果官网剧单，搜索覆盖已加载的剧名。推荐在首页直接播放，分类、榜单和搜索卡片进入详情。「我的」提供本机接着看和剧级收藏。正片播放使用单独的内容服务。
+推荐、分类和榜单读取红果官网剧单，搜索覆盖官网剧名联想和已加载的剧名。推荐在首页直接播放，分类、榜单和搜索卡片进入详情。「我的」提供本机接着看和剧级收藏。
 
 ## 构建
 
@@ -14,7 +14,7 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 
 调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `com.earthpanda.hongguotv`。
 
-用 `-PepisodeServiceUrl=<HTTPS 服务地址>` 配置正片服务。客户端按内容服务 API v1 读取 `GET /api/series/{seriesId}` 获取完整分集，再请求 `GET /api/episodes/{episodeId}/play` 获取同一服务的 MP4 地址。目录可以用 `playable: false` 标记暂不可播的分集。未配置服务时，推荐尝试官网公开试看。
+打包时用 `-PepisodeServiceUrl=<HTTPS 服务地址>` 配置获准使用的内容服务。客户端先请求 `GET /api/series/{seriesId}`，读取 `id`、`title`、`description`、`cover` 和 `episodes`。每集提供唯一的 `id`、`number` 和可选的 `title`、`playable`。播放时请求 `GET /api/episodes/{episodeId}/play`，读取 `contentType` 和 `path`，再播放服务返回的同源 MP4。服务未配置时，推荐仍可播放官网公开试看。
 
 ## 接入计划
 
@@ -28,19 +28,29 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 
 | 栏目 | 接口与数据 | 确认键行为 |
 | --- | --- | --- |
-| 推荐 | 沿用 `ContentGateway.recommendations(page)`，对照参考项目将三类游客剧单交错混排，按剧 ID 去重。正片服务不可用时尝试官网首集试看。 | 默认全屏播放，上下键换剧。按 OK 同时显示播放控件和首页栏目，选「观看全集」后上下键切换本剧分集。开启自动连播时，播完接下一部或下一集。切到别的栏目暂停，切回继续。退出首页释放播放器。 |
+| 推荐 | 沿用 `ContentGateway.recommendations(page)`，对照参考项目将三类游客剧单交错混排，按剧 ID 去重。推荐可播放官网发布的首集试看。 | 默认全屏播放，上下键换剧。按 OK 同时显示播放控件和首页栏目，选「观看全集」后上下键切换本剧分集。开启自动连播时，播完接下一部或下一集。切到别的栏目暂停，切回继续。退出首页释放播放器。 |
 | 真人剧 | 对应参考项目的「短剧」，走 `SHORT` 分类，官网目录为 `real-drama`。 | 剧卡进详情和选集。 |
 | 漫剧 | 走 `COMIC` 分类，官网目录为 `comic-drama`。 | 剧卡进详情和选集。 |
 | AI剧 | 走 `AI` 分类，官网目录为 `ai-drama`。 | 剧卡进详情和选集。 |
 | 榜单 | 使用独立榜单接口，首版对照官网红果热播榜，保留名次与分页。 | 剧卡进详情和选集。 |
 | 我的 | 调用 `LocalLibrary` 的接着看与剧级收藏。 | 接着看进入可续播集，收藏进入剧集详情。 |
-| 搜索 | 通过现有 `SearchActivity` 搜索剧名。当前官网全站搜索请求返回 HTTP 403，首版搜索范围为已载入的剧单，并在搜索页标明范围。 | 结果进详情，返回时保留关键词、列表位置和原卡焦点。 |
+| 搜索 | 通过现有 `SearchActivity` 搜索剧名，合并官网剧名联想和已载入的剧单，按剧 ID 去重。 | 结果进详情，返回时保留关键词、列表位置和原卡焦点。 |
 
 ### 数据接口任务
 
 1. `HongGuoContentGateway` 使用 `HongGuoHomeCatalog` 读取首页剧单。推荐调用 `recommendations(page)`，从 `1` 开始。真人剧、漫剧、AI剧调用 `series(type, cursor)`，榜单调用 `ranking(cursor)`。分类和榜单从 `cursor = 0` 开始，下一次传上次返回的 `cursor`。五个入口均返回 `SeriesPage`，按 `hasMore` 停止，榜单剧卡另有 `rank`。各栏目独立保留分页状态，追加时沿用 `appendUniqueFeedItems` 按剧 ID 去重。
 2. 分类、榜单、推荐和搜索共用稳定的剧 ID。详情继续走 `seriesDetail(seriesId)`，单集解析走 `episodePlayback(seriesId, episodeId)`。用现有剧和单集标识衔接本机历史与收藏。
-3. 官网真人剧、漫剧、AI剧和热播榜的前两页已核对，可以作为首轮接口样本。抽查的官网首集 MP4 为 10 秒试看。完整分集和正片需用配置的内容服务验收。
+3. 官网真人剧、漫剧、AI剧和热播榜的前两页已核对，可以作为首轮接口样本。抽查的官网首集 MP4 为 10 秒试看。完整分集和正片直连尚未接入。 [参考项目内容层](https://github.com/EDwinpzy/HongGuoTV/blob/v1.1.31/core/src/main/kotlin/com/hongguotv/core/ContentRepository.kt)
+
+### 正片点播接入
+
+参考 APK v1.1.30 的流程分为读取分集目录和解析单集片源。HongGuoTV 配置内容服务后，`HongGuoContentGateway.seriesDetail()` 将分集填入详情页，`episodePlayback()` 按当前分集 ID 请求片源。 [v1.1.30 详情流程](https://github.com/EDwinpzy/HongGuoTV/blob/v1.1.30/core/src/main/kotlin/com/hongguotv/core/ContentRepository.kt#L686) · [当前 Gateway](app/src/main/java/com/earthpanda/hongguotv/data/HongGuoContentGateway.kt#L68)
+
+1. 通过获准用于 Android TV 的内容服务或官方 SDK，按 `seriesId` 获取真实分集 ID、集号、标题和可播放状态。将结果填入 `SeriesDetail.episodes`，按集号排序，并沿用稳定的分集 ID 记录续播进度。
+2. 用户选中某集时，以该集 ID 解析片源。若服务提供允许自有播放器使用的媒体地址，由 `episodePlayback(seriesId, episodeId)` 将地址交给现有播放器。若平台要求使用官方播放组件，则将同一分集 ID 交给组件，并接回进度和结束事件。 [现有分集队列](app/src/main/java/com/earthpanda/hongguotv/data/SeriesPlaybackRepository.kt)
+3. 官网公开首集继续作为推荐的试看来源。复查的两部剧标注为 314 集和 187 集，公开详情各返回 3 个分集 ID，首集页面提供公开媒体地址，第 2、3 集的初始页面未返回媒体地址。 [314 集样本](https://hongguoduanju.com/detail?series_id=7705824595416190014) · [187 集样本](https://hongguoduanju.com/detail?series_id=7711774188112972825)
+
+联调用同一部剧的第 23、24 集。确认详情页实际收到两个不同的分集 ID，再验证遥控器点选第 23 集、上下键切到第 24 集，以及第 23 集播完连到第 24 集。每次切集都核对选中的 ID 与取流所用的 ID。
 
 ### UI 交接与验收
 

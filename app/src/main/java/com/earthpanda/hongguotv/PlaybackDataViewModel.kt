@@ -1,32 +1,21 @@
 package com.earthpanda.hongguotv
 
-import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.earthpanda.hongguotv.contract.ContentGateway
+import com.earthpanda.hongguotv.data.SeriesPlaybackRepository
 import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.model.LiveRoom
 import com.earthpanda.hongguotv.model.SeriesDetail
-import com.earthpanda.hongguotv.model.SeriesPlaybackIssue
 import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.model.ShortVideo
-import com.earthpanda.hongguotv.model.chooseSeriesStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-
-internal class SeriesPlaybackUnavailable(@get:StringRes val messageId: Int) : Exception()
-
-@StringRes
-internal fun SeriesDetail.playbackUnavailableMessage(): Int = when (playbackIssue) {
-    SeriesPlaybackIssue.SOURCE_NOT_CONFIGURED -> R.string.series_full_playback_not_configured
-    SeriesPlaybackIssue.DIRECTORY_UNAVAILABLE -> R.string.series_full_playback_unavailable
-    null -> R.string.series_no_episodes
-}
 
 internal data class SeriesPlaybackQueue(val detail: SeriesDetail, val items: List<CardItem>, val index: Int)
 
@@ -42,6 +31,7 @@ internal data class PlaybackCommentsState(
 
 internal class PlaybackDataViewModel(
     private val api: ContentGateway,
+    private val seriesPlayback: SeriesPlaybackRepository,
     initialItems: List<CardItem>,
     initialIndex: Int,
 ) : ViewModel() {
@@ -52,8 +42,7 @@ internal class PlaybackDataViewModel(
     private val mutableComments = MutableStateFlow(PlaybackCommentsState())
     val comments = mutableComments.asStateFlow()
     private var commentJob: Job? = null
-    suspend fun resumePosition(video: ShortVideo): Long =
-        maxOf(api.localProgress(video.id)?.positionMs ?: 0L, video.remoteProgressMs)
+    suspend fun resumePosition(video: ShortVideo): Long = seriesPlayback.resumePosition(video)
 
     suspend fun resolveLive(room: LiveRoom) = api.resolveLive(room)
 
@@ -63,16 +52,9 @@ internal class PlaybackDataViewModel(
     }
 
     suspend fun readSeriesQueue(seriesId: String, episodeId: String? = null): SeriesPlaybackQueue {
-        val series = api.seriesDetail(seriesId)
-        val episodes = series.episodes.sortedBy { it.number }
-        val queue = episodes.filter { it.playable }.mapNotNull { cardForVideo(it.video) }
-        if (queue.isEmpty()) throw SeriesPlaybackUnavailable(series.playbackUnavailableMessage())
-        val targetId = episodeId ?: chooseSeriesStart(
-            episodes, api.localProgress(queue.map { it.id }),
-        )?.episode?.video?.id
-        val selectedIndex = queue.indexOfFirst { it.id == targetId }
-        check(selectedIndex >= 0) { "该分集暂不可播放" }
-        return SeriesPlaybackQueue(series, queue, selectedIndex)
+        val queue = seriesPlayback.loadQueue(seriesId, episodeId)
+        val cards = queue.videos.map { checkNotNull(cardForVideo(it)) }
+        return SeriesPlaybackQueue(queue.detail, cards, queue.selectedIndex)
     }
 
     suspend fun recommendationPreview(series: SeriesSummary): CardItem? =
@@ -86,8 +68,7 @@ internal class PlaybackDataViewModel(
         index = selectedIndex
     }
 
-    suspend fun resolveEpisode(video: ShortVideo): List<String> =
-        video.seriesId?.let { api.episodePlayback(it, video.id) } ?: video.playUrls
+    suspend fun resolveEpisode(video: ShortVideo): List<String> = seriesPlayback.resolveEpisode(video)
 
     fun supportsEpisodeSocial(video: ShortVideo): Boolean = api.supportsEpisodeSocial(video)
 
@@ -130,5 +111,5 @@ internal class PlaybackDataViewModel(
     }
     suspend fun danmaku(videoId: String, durationMs: Long) = api.danmaku(videoId, durationMs)
     suspend fun saveProgress(video: ShortVideo, positionMs: Long, durationMs: Long) =
-        api.saveLocalProgress(video, positionMs, durationMs)
+        seriesPlayback.saveProgress(video, positionMs, durationMs)
 }

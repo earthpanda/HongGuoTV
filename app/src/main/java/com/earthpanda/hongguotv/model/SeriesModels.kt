@@ -31,10 +31,11 @@ data class SeriesDetail(
     val summary: SeriesSummary,
     val synopsis: String,
     val episodes: List<SeriesEpisode>,
-    val playbackIssue: SeriesPlaybackIssue? = null,
+    val tags: List<String> = emptyList(),
+    val recordNumber: String = "",
+    val seasonGroupId: String = "",
+    val episodeDirectoryUnavailable: Boolean = false,
 )
-
-enum class SeriesPlaybackIssue { SOURCE_NOT_CONFIGURED, DIRECTORY_UNAVAILABLE }
 
 data class SeriesEpisode(val number: Int, val video: ShortVideo, val playable: Boolean = true)
 

@@ -10,6 +10,7 @@ import com.earthpanda.hongguotv.model.RankingBoard
 import com.earthpanda.hongguotv.model.SearchPage
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesPage
+import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.SeriesType
 import com.earthpanda.hongguotv.model.ShortVideo
 import com.earthpanda.hongguotv.model.UserProfile
@@ -23,6 +24,8 @@ interface ContentGateway {
     suspend fun ranking(cursor: Long = 0, board: RankingBoard = RankingBoard.HOT): SeriesPage
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage
     suspend fun seriesDetail(seriesId: String): SeriesDetail
+    suspend fun relatedSeries(detail: SeriesDetail): List<SeriesSummary> = emptyList()
+    suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> = emptyList()
     suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>
     suspend fun authorProfile(authorSecUid: String): UserProfile
     suspend fun authorVideos(authorSecUid: String, cursor: Long = 0): VideoPage

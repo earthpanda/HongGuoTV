@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    style="@style/LanternHomeTab"
+    style="@style/SeriesDetailButton"
     android:layout_width="match_parent"
-    android:layout_height="62pt"
+    android:layout_height="78pt"
+    android:background="@drawable/series_episode_button"
     android:ellipsize="end"
     android:maxLines="1"
-    android:textSize="20pt"
+    android:textSize="25pt"
     android:paddingHorizontal="10pt" />

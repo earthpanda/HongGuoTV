@@ -248,9 +248,9 @@ class LanternActivity : DesignPointsActivity() {
         binding.search.isVisible = searchEnabled
         setContentView(binding.root)
         showFullscreen()
-        val content = (application as HongGuoTvApplication).container.content
+        val container = (application as HongGuoTvApplication).container
         val playbackData = ViewModelProvider(this, viewModelFactory {
-            initializer { PlaybackDataViewModel(content, emptyList(), 0) }
+            initializer { PlaybackDataViewModel(container.content, container.seriesPlayback, emptyList(), 0) }
         })[PlaybackDataViewModel::class.java]
         recommendation = RecommendationPlayback(
             this, binding.recommendationPlayer, binding.recommendationStatus, homeViewModel, playbackData,
@@ -508,7 +508,7 @@ class LanternActivity : DesignPointsActivity() {
             }
 
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                if (recyclerView !== activeGrid || dy < 0 || !section.isBrowseFeed) return
+                if (recyclerView !== activeGrid || dy < 0 || !(section.isBrowseFeed || section.isLibrary)) return
                 val lastRow = (0 until recyclerView.childCount).maxOfOrNull {
                     recyclerView.getChildAdapterPosition(recyclerView.getChildAt(it))
                 } ?: return
@@ -682,9 +682,7 @@ internal fun configureCardFocus(
     }
     root.setOnFocusChangeListener { view, focused ->
         val behavior = view.contentGridScrollBehavior()
-        if (behavior?.suppressFocusVisuals != true) {
-            showFocus(focused, behavior?.isSinglePress != false)
-        }
+        showFocus(focused, behavior?.isSinglePress != false)
     }
 }
 

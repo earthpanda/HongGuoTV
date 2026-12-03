@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -138,6 +140,85 @@ internal class HongGuoHomeCatalog(
         }
     }
 
+    suspend fun searchSuggestions(query: String): List<SeriesSummary> =
+        findSeries("incent_resource/suggestion", "suggest_list", query, "app_id" to "8662", "count" to "50")
+
+    suspend fun relatedSeasons(series: SeriesSummary, groupId: String): List<SeriesSummary> = coroutineScope {
+        if (!SERIES_ID.matches(groupId) || groupId == "0") return@coroutineScope emptyList()
+        val baseTitle = series.title.replace(SEASON_SUFFIX, "").trim()
+        if (baseTitle.isBlank()) return@coroutineScope emptyList()
+
+        val results = async {
+            findSeries("api/search/result", "searchList", baseTitle, "page" to "1")
+        }
+        val suggestions = async {
+            searchSuggestions(baseTitle)
+        }
+        val candidates = (results.await() + suggestions.await()).distinctBy(SeriesSummary::id).filter {
+            it.id != series.id && it.title.replace(SEASON_SUFFIX, "").trim() == baseTitle
+        }
+        val permits = Semaphore(4)
+        candidates.map { candidate ->
+            async {
+                permits.withPermit {
+                    try {
+                        val row = detailPage(candidate.id)
+                        val season = row["season_info"].objectValue()
+                        if (row.text("series_id") == candidate.id && season?.text("series_group_id") == groupId) {
+                            summary(row.text("series_id"), row.text("series_name"), row.text("series_cover"), row.int("episode_cnt"))
+                        } else null
+                    } catch (_: IOException) {
+                        null
+                    }
+                }
+            }
+        }.awaitAll().filterNotNull().sortedBy { seasonNumber(it.title) }
+    }
+
+    private suspend fun findSeries(
+        path: String,
+        listKey: String,
+        query: String,
+        vararg parameters: Pair<String, String>,
+    ): List<SeriesSummary> {
+        val url = requireNotNull(site.resolve(path)).newBuilder().apply {
+            addQueryParameter("query", query)
+            parameters.forEach { (key, value) -> addQueryParameter(key, value) }
+        }.build()
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+            .header("Referer", site.toString()).build()
+        val data = try {
+            Json.parseToJsonElement(client.newCall(request).readBody()).objectValue()
+        } catch (_: IOException) {
+            return emptyList()
+        } catch (_: IllegalArgumentException) {
+            return emptyList()
+        }
+        return (data?.get(listKey) as? JsonArray).orEmpty().mapNotNull { item ->
+            val row = item.objectValue()?.get("video_data").objectValue() ?: return@mapNotNull null
+            summary(row.text("series_id"), row.text("series_title"), row.text("series_cover"), row.int("episode_cnt"))
+        }
+    }
+
+    private fun seasonNumber(title: String): Int {
+        val number = SEASON_SUFFIX.find(title)?.groupValues?.get(1) ?: return 1
+        number.toIntOrNull()?.let { return it }
+        var total = 0
+        var digit = 0
+        for (character in number) {
+            when (character) {
+                '十', '百' -> {
+                    total += digit.coerceAtLeast(1) * if (character == '十') 10 else 100
+                    digit = 0
+                }
+                '两' -> digit = 2
+                '〇' -> digit = 0
+                else -> digit = "零一二三四五六七八九".indexOf(character)
+            }
+        }
+        return total + digit
+    }
+
     private suspend fun readPageHtml(url: HttpUrl): String {
         val request = Request.Builder().url(url).header("Accept", "text/html").build()
         return client.newCall(request).readBody()
@@ -161,6 +242,7 @@ internal class HongGuoHomeCatalog(
         val VIDEO_JSON_LD = Regex("""<script\b[^>]*\btype=["']application/ld\+json["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
         const val CATEGORY_CACHE_LIFETIME_NS = 60_000_000_000L
         val SERIES_ID = Regex("[0-9]{1,30}")
+        val SEASON_SUFFIX = Regex("""[\s:：·\-]*第?([0-9零〇一二两三四五六七八九十百]+)[季部]\s*(?:[（(]?完结篇[）)]?)?$""")
         // The page serializes router data on one line before the rest of the script.
         val ROUTER_DATA = Regex("""\b_ROUTER_DATA\s*=\s*(\{[^\r\n]*\})[ \t]*;[ \t]*\r?$""", RegexOption.MULTILINE)
     }

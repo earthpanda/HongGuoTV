@@ -6,8 +6,8 @@ import com.earthpanda.hongguotv.model.CommentPage
 import com.earthpanda.hongguotv.model.DanmakuMessage
 import com.earthpanda.hongguotv.model.HistorySeries
 import com.earthpanda.hongguotv.model.LiveRoom
-import com.earthpanda.hongguotv.model.SearchPage
 import com.earthpanda.hongguotv.model.RankingBoard
+import com.earthpanda.hongguotv.model.SearchPage
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesEpisode
 import com.earthpanda.hongguotv.model.SeriesPage
@@ -102,6 +102,14 @@ internal class DemoContentGateway(
 
     override suspend fun seriesDetail(seriesId: String): SeriesDetail =
         bySeriesId[seriesId] ?: error("找不到这部剧")
+
+    override suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> {
+        val authorId = detail.episodes.firstOrNull()?.video?.authorSecUid
+        if (authorId.isNullOrBlank()) return emptyList()
+        return catalog.filter {
+            it.summary.id != detail.summary.id && it.episodes.firstOrNull()?.video?.authorSecUid == authorId
+        }.map(SeriesDetail::summary)
+    }
 
     override suspend fun episodePlayback(seriesId: String, episodeId: String): List<String> {
         check(episodeSeries[episodeId]?.summary?.id == seriesId) { "找不到这个分集" }

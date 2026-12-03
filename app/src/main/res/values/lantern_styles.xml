@@ -80,6 +80,28 @@
         <item name="android:focusable">true</item>
         <item name="android:clickable">true</item>
     </style>
+    <style name="SeriesDetailButton" parent="LanternHomeTab">
+        <item name="android:background">@drawable/series_detail_button</item>
+        <item name="android:textColor">@color/series_detail_button_text</item>
+        <item name="android:defaultFocusHighlightEnabled">false</item>
+    </style>
+    <style name="SeriesDetailAction" parent="SeriesDetailButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">92pt</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:paddingHorizontal">12pt</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textSize">28pt</item>
+    </style>
+    <style name="SeriesDetailHeading">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:accessibilityHeading">true</item>
+        <item name="android:textColor">@color/lantern_home_foreground</item>
+        <item name="android:textSize">30pt</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
     <style name="LanternPlayerNav" parent="LanternNav">
         <item name="android:layout_height">40dp</item>
         <item name="android:layout_marginEnd">4dp</item>

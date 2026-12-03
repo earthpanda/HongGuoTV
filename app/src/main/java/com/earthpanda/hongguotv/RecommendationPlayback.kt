@@ -6,12 +6,13 @@ import android.widget.Toast
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.earthpanda.hongguotv.databinding.ActivityTvPlayerBinding
+import com.earthpanda.hongguotv.data.SeriesPlaybackUnavailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-
 import kotlinx.coroutines.yield
+
 internal class RecommendationPlayback(
     private val activity: DesignPointsActivity,
     private val binding: ActivityTvPlayerBinding,
@@ -133,8 +134,8 @@ internal class RecommendationPlayback(
                 pendingPageSkip = skipUnavailable
                 home.requestMore(index)
             }
-            else -> toast(R.string.player_recommend_last)
             skipUnavailable -> showUnavailable()
+            else -> toast(R.string.player_recommend_last)
         }
     }
 
@@ -167,7 +168,6 @@ internal class RecommendationPlayback(
         home.requestMore(index)
     }
 
-    private fun preloadAdjacentCovers() {
     private fun showUnavailable() {
         playing = false
         player.dismissControls()
@@ -175,6 +175,7 @@ internal class RecommendationPlayback(
         status.isVisible = true
     }
 
+    private fun preloadAdjacentCovers() {
         val covers = listOf(index - 1, index + 1, index + 2)
             .mapNotNull { page.cards.getOrNull(it)?.series?.coverUrl }
             .toSet()
@@ -191,11 +192,11 @@ internal class RecommendationPlayback(
                 fullQueue ?: data.readSeriesQueue(series.id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: SeriesPlaybackUnavailable) {
-                toast(error.messageId)
+            } catch (_: SeriesPlaybackUnavailable) {
+                toast(R.string.series_no_episodes)
                 return@launch
             } catch (_: Exception) {
-                toast(R.string.series_full_playback_unavailable)
+                toast(R.string.series_playback_error)
                 return@launch
             }
             ensureActive()

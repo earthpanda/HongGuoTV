@@ -3,6 +3,7 @@ package com.earthpanda.hongguotv
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.earthpanda.hongguotv.contract.ContentGateway
+import com.earthpanda.hongguotv.data.INITIAL_FEED_PAGES
 import com.earthpanda.hongguotv.data.LocalLibrary
 import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.data.isNearFeedEnd
@@ -58,6 +59,7 @@ internal class HomeViewModel(
 
     private companion object {
         val timingLogger: Logger = Logger.getLogger("LanternHttpTiming")
+        const val LIBRARY_PAGE_SIZE = VIDEO_GRID_COLUMNS * 2
     }
     private class Page(
         val section: HomeSection,
@@ -69,6 +71,7 @@ internal class HomeViewModel(
         var searchId = ""
         var searchBacktrace = ""
         var loadJob: Job? = null
+        var initialPagesRemaining = INITIAL_FEED_PAGES
     }
 
     private data class Result(
@@ -83,6 +86,8 @@ internal class HomeViewModel(
     private val mutableState = MutableStateFlow(HomePageState())
     val state = mutableState.asStateFlow()
     private var page: Page? = null
+    private var libraryCards = emptyList<CardItem>()
+    private val libraryLimits = mutableMapOf<HomeSection, Int>()
     fun show(section: HomeSection, keyword: String = "") {
         if (section.isLibrary) {
             suspendPageLoading()
@@ -101,7 +106,9 @@ internal class HomeViewModel(
         page = next
         previous?.let(::stopLoading)
         mutableState.value = next.state
-        if (!next.state.loading && next.state.cards.isEmpty() && next.state.hasMore) {
+        if (!next.state.loading && next.state.hasMore &&
+            (next.initialPagesRemaining > 0 || next.state.cards.isEmpty())
+        ) {
             load(next)
         }
     }
@@ -113,12 +120,19 @@ internal class HomeViewModel(
     }
 
     fun refreshLibrary(section: HomeSection) {
-        val cards = when (section) {
+        libraryCards = when (section) {
             HomeSection.HISTORY -> library.continueWatching().map { cardForSeries(it.series).copy(watching = it) }
             HomeSection.FAVORITES -> library.favorites().map(::cardForSeries)
             else -> return
         }
-        mutableState.value = HomePageState(section, cards = cards, hasMore = false)
+        publishLibrary(section, libraryLimits[section] ?: LIBRARY_PAGE_SIZE * INITIAL_FEED_PAGES)
+    }
+
+    private fun publishLibrary(section: HomeSection, limit: Int) {
+        libraryLimits[section] = limit
+        mutableState.value = HomePageState(
+            section, cards = libraryCards.take(limit), hasMore = libraryCards.size > limit,
+        )
     }
 
     private fun stopLoading(page: Page) {
@@ -129,12 +143,21 @@ internal class HomeViewModel(
 
     fun retryEmptyFeed() {
         val active = page ?: return
-        if ((active.state.cards.isEmpty() || active.state.error != null) && !active.state.loading && active.state.hasMore) {
+        if (!active.state.loading && active.state.hasMore &&
+            (active.initialPagesRemaining > 0 || active.state.cards.isEmpty() || active.state.error != null)
+        ) {
             load(active)
         }
     }
 
     fun requestMore(lastSeenIndex: Int) {
+        val current = mutableState.value
+        if (current.section.isLibrary) {
+            if (current.hasMore && isNearFeedEnd(current.cards.size, lastSeenIndex, current.section.columns)) {
+                publishLibrary(current.section, current.cards.size + LIBRARY_PAGE_SIZE)
+            }
+            return
+        }
         val active = page ?: return
         if (active.state.hasMore && !active.state.loading &&
             isNearFeedEnd(active.state.cards.size, lastSeenIndex, active.section.columns)
@@ -147,26 +170,33 @@ internal class HomeViewModel(
         update(active, active.state.copy(loading = true, error = null, noNewCards = false, requestTimedOut = false))
         active.loadJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val started = System.nanoTime()
-                val oldCards = active.state.cards
-                val (result, cards) = withContext(mappingDispatcher) {
-                    val result = fetch(active)
-                    result to appendUniqueFeedItems(oldCards, result.cards, CardItem::id)
-                }
-                coroutineContext.ensureActive()
-                active.cursor = result.cursor
-                active.searchId = result.searchId
-                active.searchBacktrace = result.searchBacktrace
-                if (active.section == HomeSection.RECOMMEND) active.recommendationPage++
-                update(active, active.state.copy(
-                    cards = cards,
-                    hasMore = result.hasMore,
-                    loading = false,
-                    noNewCards = cards.size == oldCards.size,
-                ))
-                if (active.section.isBrowseFeed) {
-                    timingLogger.info("${active.section.name.lowercase()} received=${result.cards.size} " +
-                        "total=${cards.size} elapsed=${(System.nanoTime() - started) / 1_000_000}")
+                val firstSize = active.state.cards.size
+                val count = maxOf(1, active.initialPagesRemaining)
+                repeat(count) { index ->
+                    val started = System.nanoTime()
+                    val oldCards = active.state.cards
+                    val (result, cards) = withContext(mappingDispatcher) {
+                        val result = fetch(active)
+                        result to appendUniqueFeedItems(oldCards, result.cards, CardItem::id)
+                    }
+                    coroutineContext.ensureActive()
+                    active.cursor = result.cursor
+                    active.searchId = result.searchId
+                    active.searchBacktrace = result.searchBacktrace
+                    if (active.initialPagesRemaining > 0) active.initialPagesRemaining--
+                    if (active.section == HomeSection.RECOMMEND) active.recommendationPage++
+                    val moreInBatch = result.hasMore && index + 1 < count
+                    update(active, active.state.copy(
+                        cards = cards,
+                        hasMore = result.hasMore,
+                        loading = moreInBatch,
+                        noNewCards = !moreInBatch && cards.size == firstSize,
+                    ))
+                    if (active.section.isBrowseFeed) {
+                        timingLogger.info("${active.section.name.lowercase()} received=${result.cards.size} " +
+                            "total=${cards.size} elapsed=${(System.nanoTime() - started) / 1_000_000}")
+                    }
+                    if (!moreInBatch) return@launch
                 }
             } catch (_: SearchVerificationRequired) {
                 update(active, active.state.copy(loading = false, hasMore = false, searchVerificationRequired = true))

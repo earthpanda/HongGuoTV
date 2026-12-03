@@ -42,6 +42,7 @@ import com.ai.playback.PlaybackErrorCode
 import com.ai.playback.PlaybackSnapshot
 import com.ai.playback.SeekMode
 import com.earthpanda.hongguotv.databinding.ActivityTvPlayerBinding
+import com.earthpanda.hongguotv.data.SeriesPlaybackUnavailable
 import com.earthpanda.hongguotv.databinding.ItemCommentBinding
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Deferred
@@ -51,8 +52,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import com.earthpanda.hongguotv.model.DanmakuMessage
 import kotlinx.coroutines.yield
+import com.earthpanda.hongguotv.model.DanmakuMessage
 import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.data.DEMO_MEDIA_URI
 import com.earthpanda.hongguotv.data.DEMO_COLOR_BARS_URI
@@ -76,8 +77,10 @@ class TvPlayerActivity : DesignPointsActivity() {
     private val playbackData by lazy {
         ViewModelProvider(this, viewModelFactory {
             initializer {
+                val container = (application as HongGuoTvApplication).container
                 PlaybackDataViewModel(
-                    (application as HongGuoTvApplication).container.content,
+                    container.content,
+                    container.seriesPlayback,
                     if (seriesId == null) PlaybackQueue.items else emptyList(),
                     if (seriesId == null) PlaybackQueue.index else 0,
                 )
@@ -120,7 +123,8 @@ class TvPlayerActivity : DesignPointsActivity() {
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                val message = (error as? SeriesPlaybackUnavailable)?.messageId ?: R.string.series_playback_error
+                val message = if (error is SeriesPlaybackUnavailable) R.string.series_no_episodes
+                    else R.string.series_playback_error
                 Toast.makeText(this@TvPlayerActivity, message, Toast.LENGTH_SHORT).show()
                 finish()
             }
