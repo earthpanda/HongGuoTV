@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
-import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.VerticalGridView
 import androidx.leanback.widget.ViewHolderTask
 import androidx.lifecycle.Lifecycle
@@ -225,7 +224,6 @@ class LanternActivity : DesignPointsActivity() {
                     val column = holder?.cards?.indexOfFirst { it.root === newFocus } ?: -1
                     if (row != RecyclerView.NO_POSITION && column >= 0) {
                         browsePositions[section] = row * VIDEO_GRID_COLUMNS + column
-                        requestMoreFromList(row)
                     }
                 }
             }
@@ -388,16 +386,21 @@ class LanternActivity : DesignPointsActivity() {
         return grid
     }
 
-    @Suppress("DEPRECATION")
     private fun VerticalGridView.configureHomeGrid() {
         configureContentGrid(rows = true)
-        // Keep the viewport steady when the next focused row already fits on screen.
-        setFocusScrollStrategy(BaseGridView.FOCUS_SCROLL_ITEM)
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (recyclerView === activeGrid && newState == RecyclerView.SCROLL_STATE_IDLE) {
                     navigationImagePause.resumeWhenIdle(recyclerView)
                 }
+            }
+
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (recyclerView !== activeGrid || dy <= 0 || !section.isBrowseFeed) return
+                val lastRow = (0 until recyclerView.childCount).maxOfOrNull {
+                    recyclerView.getChildAdapterPosition(recyclerView.getChildAt(it))
+                } ?: return
+                requestMoreFromList(lastRow)
             }
         })
     }
