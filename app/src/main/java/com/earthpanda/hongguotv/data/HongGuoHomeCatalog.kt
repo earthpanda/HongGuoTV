@@ -128,20 +128,19 @@ internal class HongGuoHomeCatalog(
             ?: throw IOException("红果剧集详情暂不可用")
     }
 
-    suspend fun publicFirstEpisode(seriesId: String): String? {
+    suspend fun recommendationPreview(seriesId: String): String? {
         require(SERIES_ID.matches(seriesId))
         val html = readPageHtml(requireNotNull(site.resolve("player/$seriesId")))
-        return JSON_LD.findAll(html).mapNotNull { match ->
+        return VIDEO_JSON_LD.findAll(html).firstNotNullOfOrNull { match ->
             val video = runCatching { Json.parseToJsonElement(match.groupValues[1]).objectValue() }.getOrNull()
-                ?: return@mapNotNull null
-            if (video.text("@type") != "VideoObject") return@mapNotNull null
-            video.text("contentUrl").takeIf { it.startsWith("https://") }
-        }.firstOrNull()
+            if (video?.text("@type") == "VideoObject") video.text("contentUrl").takeIf { it.startsWith("https://") }
+            else null
+        }
     }
 
     private suspend fun readPageHtml(url: HttpUrl): String {
         val request = Request.Builder().url(url).header("Accept", "text/html").build()
-        return client.newCall(request).readHtml()
+        return client.newCall(request).readBody()
     }
 
     private fun routerData(html: String): JsonObject {
@@ -154,31 +153,31 @@ internal class HongGuoHomeCatalog(
         return root?.get("loaderData").objectValue() ?: throw IOException("红果剧单数据暂不可用")
     }
 
-    private suspend fun Call.readHtml(): String = suspendCancellableCoroutine { continuation ->
-        continuation.invokeOnCancellation { cancel() }
-        enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
-
-            override fun onResponse(call: Call, response: Response) {
-                continuation.resumeWith(runCatching {
-                    response.use {
-                        if (!it.isSuccessful) throw IOException("红果官网请求失败 HTTP ${it.code}")
-                        it.body?.string() ?: throw IOException("红果官网返回空响应")
-                    }
-                })
-            }
-        })
-    }
-
     private fun JsonElement?.objectValue() = this as? JsonObject
     private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     private fun JsonObject.int(key: String) = (this[key] as? JsonPrimitive)?.intOrNull
 
     private companion object {
+        val VIDEO_JSON_LD = Regex("""<script\b[^>]*\btype=["']application/ld\+json["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
         const val CATEGORY_CACHE_LIFETIME_NS = 60_000_000_000L
         val SERIES_ID = Regex("[0-9]{1,30}")
-        val JSON_LD = Regex("""<script\b[^>]*\btype=["']application/ld\+json["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
         // The page serializes router data on one line before the rest of the script.
         val ROUTER_DATA = Regex("""\b_ROUTER_DATA\s*=\s*(\{[^\r\n]*\})[ \t]*;[ \t]*\r?$""", RegexOption.MULTILINE)
     }
+}
+
+internal suspend fun Call.readBody(): String = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resumeWith(runCatching {
+                response.use {
+                    if (!it.isSuccessful) throw IOException("红果内容请求失败 HTTP ${it.code}")
+                    it.body?.string() ?: throw IOException("红果内容服务返回空响应")
+                }
+            })
+        }
+    })
 }

@@ -4,9 +4,28 @@ import android.widget.ImageView
 import androidx.leanback.widget.VerticalGridView
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 
 internal object CardImageLoader {
+    fun loadPlayerCover(view: ImageView, url: String?) {
+        if (url?.startsWith("https://") != true) {
+            loadCover(view, url)
+            return
+        }
+        playerCover(view, url).into(view)
+    }
+
+    fun preloadPlayerCover(view: ImageView, url: String) {
+        if (url.startsWith("https://")) playerCover(view, url).preload()
+    }
+
+    private fun playerCover(view: ImageView, url: String) = Glide.with(view).load(url)
+        .override(720, 1080)
+        .downsample(DownsampleStrategy.FIT_CENTER)
+        .dontTransform()
+        .dontAnimate()
+
     fun loadCover(view: ImageView, url: String?) {
         if (url.isNullOrBlank()) { clear(view); return }
         val resourcePrefix = "android.resource://${view.context.packageName}/drawable/"

@@ -2,7 +2,7 @@
 
 Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。首页沿用其五列卡片、遥控器焦点和滚动交互。
 
-推荐、分类和榜单读取红果官网剧单，搜索覆盖已加载的剧名。推荐卡片直进播放器，分类、榜单和搜索卡片进入详情。「我的」提供本机接着看和剧级收藏。红果播放目前只尝试官网公开的首集媒体。
+推荐、分类和榜单读取红果官网剧单，搜索覆盖已加载的剧名。推荐在首页直接播放，分类、榜单和搜索卡片进入详情。「我的」提供本机接着看和剧级收藏。正片播放使用单独的内容服务。
 
 ## 构建
 
@@ -13,6 +13,8 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 ```
 
 调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `com.earthpanda.hongguotv`。
+
+用 `-PepisodeServiceUrl=<HTTPS 服务地址>` 配置正片服务。客户端按内容服务 API v1 读取 `GET /api/series/{seriesId}` 获取完整分集，再请求 `GET /api/episodes/{episodeId}/play` 获取同一服务的 MP4 地址。目录可以用 `playable: false` 标记暂不可播的分集。未配置服务时，推荐尝试官网公开试看。
 
 ## 接入计划
 
@@ -26,7 +28,7 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 
 | 栏目 | 接口与数据 | 确认键行为 |
 | --- | --- | --- |
-| 推荐 | 沿用 `ContentGateway.recommendations(page)`，对照参考项目将三类游客剧单交错混排，按剧 ID 去重。 | 按 OK 确认剧卡后直接进现有 `TvPlayerActivity`。有进度时沿用 `chooseSeriesStart`，无进度时选首个可播集。退出播放时回到原剧卡。 |
+| 推荐 | 沿用 `ContentGateway.recommendations(page)`，对照参考项目将三类游客剧单交错混排，按剧 ID 去重。正片服务不可用时尝试官网首集试看。 | 默认全屏播放，上下键换剧。按 OK 同时显示播放控件和首页栏目，选「观看全集」后上下键切换本剧分集。开启自动连播时，播完接下一部或下一集。切到别的栏目暂停，切回继续。退出首页释放播放器。 |
 | 真人剧 | 对应参考项目的「短剧」，走 `SHORT` 分类，官网目录为 `real-drama`。 | 剧卡进详情和选集。 |
 | 漫剧 | 走 `COMIC` 分类，官网目录为 `comic-drama`。 | 剧卡进详情和选集。 |
 | AI剧 | 走 `AI` 分类，官网目录为 `ai-drama`。 | 剧卡进详情和选集。 |
@@ -38,11 +40,11 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 
 1. `HongGuoContentGateway` 使用 `HongGuoHomeCatalog` 读取首页剧单。推荐调用 `recommendations(page)`，从 `1` 开始。真人剧、漫剧、AI剧调用 `series(type, cursor)`，榜单调用 `ranking(cursor)`。分类和榜单从 `cursor = 0` 开始，下一次传上次返回的 `cursor`。五个入口均返回 `SeriesPage`，按 `hasMore` 停止，榜单剧卡另有 `rank`。各栏目独立保留分页状态，追加时沿用 `appendUniqueFeedItems` 按剧 ID 去重。
 2. 分类、榜单、推荐和搜索共用稳定的剧 ID。详情继续走 `seriesDetail(seriesId)`，单集解析走 `episodePlayback(seriesId, episodeId)`。用现有剧和单集标识衔接本机历史与收藏。
-3. 官网真人剧、漫剧、AI剧和热播榜的前两页已核对，可以作为首轮接口样本。官网代表剧公开页可核对第 1–3 集入口，第 1 集有公开 MP4 样本，第 2 集的初始网页没有媒体地址。接口按实际可播集提供播放状态，完整分集和真实连续播放另行验收。
+3. 官网真人剧、漫剧、AI剧和热播榜的前两页已核对，可以作为首轮接口样本。抽查的官网首集 MP4 为 10 秒试看。完整分集和正片需用配置的内容服务验收。
 
 ### UI 交接与验收
 
-按表中顺序实现七个入口，保留剧卡、页面加载、空态、重试和返回焦点。推荐直播放复用现有播放器，详情仍用于真人剧、漫剧、AI剧、榜单和搜索。验收三类剧单分别加载及翻页、推荐按 OK 直达播放并返回原卡、榜单顺序、搜索回焦，以及「我的」重启恢复。接口和 UI 联调时以同一组剧 ID 和分集 ID 验证。
+按表中顺序验收七个入口。推荐使用现有播放器，验证默认播放、上下键换剧和续页、「观看全集」切集、返回推荐及离开页签暂停。其他入口验证三类剧单分别加载及翻页、榜单顺序、搜索回焦，以及「我的」重启恢复。接口和 UI 联调时以同一组剧 ID 和分集 ID 验证。
 
 接口与参考项目见同级资料目录 `D:\work\as\hongguo-research\参考项目接口与试装.md`。
 

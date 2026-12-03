@@ -2,6 +2,8 @@ package com.earthpanda.hongguotv.data
 
 import android.content.Context
 
+internal enum class PictureMode { FIT, CROP, STRETCH }
+
 /** User playback preferences are independent of the content provider. */
 internal class PlaybackPreferences(context: Context) {
     private val values = context.applicationContext.getSharedPreferences("playback_preferences", Context.MODE_PRIVATE)
@@ -23,4 +25,10 @@ internal class PlaybackPreferences(context: Context) {
     var danmakuOpacity: Int
         get() = values.getInt("danmaku_opacity", 2).coerceIn(0, 2)
         set(value) { values.edit().putInt("danmaku_opacity", value.coerceIn(0, 2)).apply() }
+    var pictureMode: PictureMode
+        get() = PictureMode.entries.getOrElse(values.getInt("picture_mode", 0)) { PictureMode.FIT }
+        set(value) { values.edit().putInt("picture_mode", value.ordinal).apply() }
+    var danmakuRows: Int
+        get() = values.getInt("danmaku_rows", 2).takeIf { it in listOf(1, 2, 4) } ?: 2
+        set(value) { values.edit().putInt("danmaku_rows", value).apply() }
 }

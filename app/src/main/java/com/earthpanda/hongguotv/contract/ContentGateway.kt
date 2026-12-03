@@ -6,8 +6,8 @@ import com.earthpanda.hongguotv.model.DanmakuMessage
 import com.earthpanda.hongguotv.model.LivePlayback
 import com.earthpanda.hongguotv.model.LiveRoom
 import com.earthpanda.hongguotv.model.PlaybackProgress
-import com.earthpanda.hongguotv.model.SearchPage
 import com.earthpanda.hongguotv.model.RankingBoard
+import com.earthpanda.hongguotv.model.SearchPage
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.SeriesType
@@ -18,6 +18,7 @@ import com.earthpanda.hongguotv.model.VideoPage
 /** UI-facing data contract. Reads do not mutate account data; writes require an explicit call. */
 interface ContentGateway {
     suspend fun recommendations(page: Int): SeriesPage
+    suspend fun recommendationPreview(seriesId: String): String? = null
     suspend fun series(type: SeriesType, cursor: Long = 0): SeriesPage
     suspend fun ranking(cursor: Long = 0, board: RankingBoard = RankingBoard.HOT): SeriesPage
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage
@@ -29,6 +30,7 @@ interface ContentGateway {
         throw UnsupportedOperationException("喜欢列表暂不可用")
     suspend fun authorCollections(authorSecUid: String, cursor: Long = 0): CollectionPage
     suspend fun collectionVideos(collectionId: String, cursor: Long = 0): VideoPage
+    fun supportsEpisodeSocial(video: ShortVideo): Boolean = true
     suspend fun comments(videoId: String, cursor: Long = 0): CommentPage
     suspend fun danmaku(videoId: String, durationMs: Long): List<DanmakuMessage>
     suspend fun resolveLive(room: LiveRoom): LivePlayback

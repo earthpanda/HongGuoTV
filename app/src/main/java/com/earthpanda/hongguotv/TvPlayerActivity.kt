@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.TypedValue
 import android.content.Intent
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -16,8 +17,11 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.Gravity
 import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.isVisible
+import androidx.core.view.doOnLayout
 import androidx.core.view.updateLayoutParams
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
 import androidx.leanback.widget.ViewHolderTask
@@ -38,7 +42,6 @@ import com.ai.playback.PlaybackErrorCode
 import com.ai.playback.PlaybackSnapshot
 import com.ai.playback.SeekMode
 import com.earthpanda.hongguotv.databinding.ActivityTvPlayerBinding
-import com.earthpanda.hongguotv.databinding.ItemPlayerRowBinding
 import com.earthpanda.hongguotv.databinding.ItemCommentBinding
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Deferred
@@ -53,9 +56,12 @@ import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.data.DEMO_MEDIA_URI
 import com.earthpanda.hongguotv.data.DEMO_COLOR_BARS_URI
 import com.earthpanda.hongguotv.data.PlaybackPreferences
+import com.earthpanda.hongguotv.data.PictureMode
+import com.earthpanda.hongguotv.model.SeriesEpisode
+import com.earthpanda.hongguotv.model.SeriesDetail
 import java.io.File
 
-class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
+class TvPlayerActivity : DesignPointsActivity() {
     internal companion object {
         private const val STATE_EPISODE_ID = "current_episode"
 
@@ -65,14 +71,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 .putExtra(SeriesDetailActivity.EXTRA_EPISODE_ID, episodeId)
     }
 
-    private lateinit var binding: ActivityTvPlayerBinding
-    private var player: AndroidPlayer? = null
-    private var proxy: MediaProxy? = null
-    private var job: Job? = null
-    private var surface: android.view.Surface? = null
-    private var snapshot = PlaybackSnapshot()
-    private var items = emptyList<CardItem>()
-    private var itemIndex = 0
+    private var tvPlayer: TvPlayer? = null
     private val playbackData by lazy {
         ViewModelProvider(this, viewModelFactory {
             initializer {
@@ -85,6 +84,105 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         })[PlaybackDataViewModel::class.java]
     }
     private val seriesId get() = intent.getStringExtra(SeriesDetailActivity.EXTRA_SERIES_ID)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (seriesId == null && playbackData.items.isEmpty()) {
+            finish()
+            return
+        }
+        PlaybackQueue.items = emptyList()
+        val binding = ActivityTvPlayerBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        showFullscreen()
+        val player = TvPlayer(
+            this, binding, playbackData, savedInstanceState,
+            onEpisodePlaying = { id ->
+                if (seriesId != null) setResult(RESULT_OK, Intent().putExtra(SeriesDetailActivity.EXTRA_EPISODE_ID, id))
+            },
+        )
+        tvPlayer = player
+        binding.root.requestFocus()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!player.handleBack()) finish()
+            }
+        })
+        val episodeId = savedInstanceState?.getString(STATE_EPISODE_ID)
+            ?: intent.getStringExtra(SeriesDetailActivity.EXTRA_EPISODE_ID)
+        lifecycleScope.launch {
+            try {
+                if (playbackData.items.isEmpty()) {
+                    playbackData.loadSeriesQueue(requireNotNull(seriesId), episodeId)
+                }
+                player.playQueue(playbackData.items, playbackData.index)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = (error as? SeriesPlaybackUnavailable)?.messageId ?: R.string.series_playback_error
+                Toast.makeText(this@TvPlayerActivity, message, Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent) =
+        tvPlayer?.handleKey(event) == true || super.dispatchKeyEvent(event)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        tvPlayer?.handleTouch()
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_EPISODE_ID, tvPlayer?.currentItemId)
+        tvPlayer?.saveTimer(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() { super.onStart(); tvPlayer?.start() }
+    override fun onStop() { tvPlayer?.stop(); super.onStop() }
+    override fun onDestroy() { tvPlayer?.release(); super.onDestroy() }
+}
+
+internal class TvPlayer(
+    private val activity: DesignPointsActivity,
+    private val binding: ActivityTvPlayerBinding,
+    private val playbackData: PlaybackDataViewModel,
+    savedInstanceState: Bundle? = null,
+    private val onEpisodePlaying: (String) -> Unit = {},
+    private val onBrowse: ((Int) -> Unit)? = null,
+    private val onWatchSeries: (() -> Unit)? = null,
+    private val onSelectEpisode: ((SeriesEpisode) -> Unit)? = null,
+    private val onControlsVisibility: (Boolean) -> Unit = {},
+    private val onFocusAboveControls: () -> Boolean = { false },
+    private val keepControlsVisible: () -> Boolean = { false },
+) : SurfaceHolder.Callback {
+    private companion object {
+        const val STATE_MENU_TIMER = "player_menu_timer"
+        const val STATE_MENU_TIMER_END = "player_menu_timer_end"
+    }
+
+    private val resources get() = activity.resources
+    private val lifecycle get() = activity.lifecycle
+    private val applicationContext get() = activity.applicationContext
+    private val lifecycleScope get() = activity.lifecycleScope
+    private val window get() = activity.window
+    private fun getString(id: Int, vararg args: Any) = activity.getString(id, *args)
+
+    private var browsing = onBrowse != null
+    private val inSeries get() = !browsing && playbackData.seriesDetail != null
+    private var suspendedPosition: Long? = null
+    private var resumeAfterTab = false
+    private var coverUrl: String? = null
+    val currentItemId get() = activeItem?.id
+    private var player: AndroidPlayer? = null
+    private var proxy: MediaProxy? = null
+    private var job: Job? = null
+    private var surface: android.view.Surface? = null
+    private var snapshot = PlaybackSnapshot()
+    private var items = emptyList<CardItem>()
+    private var itemIndex = 0
     private var handledEnd = false
     private var activeItem: CardItem? = null
     private var danmakuEnabled = false
@@ -119,7 +217,31 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     }
     private var panel = ""
     private var panelReturnFocus: View? = null
-    private var settingsPosition = 0
+    private var controlsBeforeMenu = false
+    private lateinit var playerMenu: PlayerMenu
+    private var speedChangeJob: Job? = null
+    private var timerMinutes = 0
+    private var timerEndsAt = 0L
+    private val stopOnTimer = Runnable {
+        timerMinutes = 0
+        timerEndsAt = 0L
+        player?.pause()
+        if (panel == "menu") playerMenu.clearTimer()
+        Toast.makeText(activity, R.string.player_menu_timer_ended, Toast.LENGTH_SHORT).show()
+    }
+    private val danmakuRows by lazy {
+        List(4) { index ->
+            TextView(activity).apply {
+                setTextColor(android.graphics.Color.WHITE)
+                setShadowLayer(4f, 1f, 1f, android.graphics.Color.BLACK)
+                maxLines = 1
+                visibility = View.GONE
+                binding.danmaku.addView(this, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START,
+                ).apply { topMargin = resources.designPoints(44f) * index })
+            }
+        }
+    }
     private val commentAdapter = CommentAdapter()
     private var playbackForeground = false
     private var warmupJob: Job? = null
@@ -136,7 +258,9 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     private lateinit var playbackPreferences: PlaybackPreferences
     private var speedApplied = false
 
-    private fun controlActions(): List<View> = listOf(binding.actionNext, binding.actionComments, binding.actionAuthor, binding.actionDanmaku)
+    private fun controlActions(): List<View> = listOf(
+        binding.actionWatchSeries, binding.actionNext, binding.actionComments, binding.actionAuthor, binding.actionDanmaku,
+    )
     private var lastFocusedAction: View? = null
 
     private fun retirePlayer(target: AndroidPlayer): StopWait {
@@ -150,17 +274,18 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         }).also { stopWait = it }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        if (seriesId == null && playbackData.items.isEmpty()) { finish(); return }
-        PlaybackQueue.items = emptyList()
-        binding = ActivityTvPlayerBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+    init {
         binding.videoCoverImage.clipToOutline = true
-        playbackPreferences = PlaybackPreferences(this)
+        playbackPreferences = PlaybackPreferences(activity)
         danmakuEnabled = playbackPreferences.danmakuEnabled
         applyDanmakuAppearance()
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        playerMenu = PlayerMenu(
+            binding.playerMenu, playbackPreferences, ::selectEpisode, ::setPlaybackSpeed,
+            ::placePicture, ::setDanmaku, ::applyDanmakuAppearance, ::setStopTimer, ::restartEpisode,
+        )
+        timerMinutes = savedInstanceState?.getInt(STATE_MENU_TIMER) ?: 0
+        timerEndsAt = savedInstanceState?.getLong(STATE_MENU_TIMER_END) ?: 0L
+        if (timerEndsAt > 0) handler.postDelayed(stopOnTimer, (timerEndsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         binding.video.holder.addCallback(this)
         binding.videoFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePicture() }
         binding.panelList.setNumColumns(1)
@@ -178,7 +303,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 maybeLoadMoreComments(last)
             }
         })
-        binding.root.requestFocus()
+        setControls(false)
         controlActions().forEach { view ->
             view.setOnFocusChangeListener { _, focused ->
                 if (focused) lastFocusedAction = view
@@ -187,47 +312,109 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         configurePlaybackTouch()
         binding.playIndicator.setOnClickListener { togglePlayback() }
         binding.actionNext.setOnClickListener { binding.root.requestFocus(); changeVideo(1) }
+        binding.actionWatchSeries.setOnClickListener { onWatchSeries?.invoke() }
         binding.actionComments.setOnClickListener { activeItem?.let { handleAction(0, it) } }
         binding.actionAuthor.setOnClickListener { activeItem?.let { handleAction(1, it) } }
         binding.actionDanmaku.setOnClickListener { activeItem?.let { handleAction(8, it) } }
-        binding.settingsHint.setOnClickListener { openActions() }
+        binding.settingsHint.setOnClickListener { openPlayerMenu(settings = true) }
         binding.commentRetry.setOnClickListener { playbackData.loadComments() }
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) { playbackData.comments.collect(::renderComments) }
-        }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                when {
-                    panel == "choices" -> openActions()
-                    panel.isNotEmpty() -> closePanel()
-                    remoteSeek != null -> cancelRemoteSeek()
-                    binding.bottomControls.visibility == View.VISIBLE -> setControls(false)
-                    else -> finish()
-                }
-            }
-        })
-        val episodeId = savedInstanceState?.getString(STATE_EPISODE_ID)
-            ?: intent.getStringExtra(SeriesDetailActivity.EXTRA_EPISODE_ID)
-        lifecycleScope.launch {
-            try {
-                if (playbackData.items.isEmpty()) {
-                    playbackData.loadSeriesQueue(requireNotNull(seriesId), episodeId)
-                }
-                items = playbackData.items
-                itemIndex = playbackData.index
-                startItem()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                android.widget.Toast.makeText(this@TvPlayerActivity, R.string.series_playback_error, android.widget.Toast.LENGTH_SHORT).show()
-                finish()
-            }
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { playbackData.comments.collect(::renderComments) }
         }
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString(STATE_EPISODE_ID, items.getOrNull(itemIndex)?.id)
-        super.onSaveInstanceState(outState)
+    fun saveTimer(outState: Bundle) {
+        outState.putInt(STATE_MENU_TIMER, timerMinutes)
+        outState.putLong(STATE_MENU_TIMER_END, timerEndsAt)
+    }
+
+    fun playQueue(
+        queue: List<CardItem>,
+        index: Int,
+        browsing: Boolean = false,
+        detail: SeriesDetail? = playbackData.seriesDetail,
+    ) {
+        this.browsing = browsing
+        playbackData.setQueue(queue, index, detail)
+        items = queue
+        itemIndex = index
+        binding.actionWatchSeries.isVisible = browsing
+        binding.actionNextLabel.setText(when {
+            browsing -> R.string.player_next_series
+            inSeries -> R.string.player_next_episode
+            else -> R.string.player_next_video
+        })
+        if (activeItem?.id != queue[index].id || job?.isActive != true) startItem()
+        else if (!browsing) setControls(false)
+    }
+
+    fun handleBack(): Boolean {
+        when {
+            panel.isNotEmpty() -> closePanel()
+            remoteSeek != null -> cancelRemoteSeek()
+            binding.bottomControls.isVisible -> setControls(false)
+            else -> return false
+        }
+        return true
+    }
+
+    fun prepareItem(cover: String?) {
+        if (panel.isNotEmpty()) closePanel()
+        stop()
+        job?.cancel()
+        job = null
+        danmakuJob?.cancel()
+        activeItem = null
+        snapshot = PlaybackSnapshot()
+        suspendedPosition = null
+        resumeAfterTab = false
+        items = emptyList()
+        playbackData.setQueue(emptyList(), 0, null)
+        binding.videoCover.isVisible = true
+        displayCover(cover)
+        binding.title.text = ""
+        binding.eyebrow.text = ""
+        binding.status.text = ""
+        binding.actionWatchSeries.isVisible = false
+        binding.noVideoStream.isVisible = false
+        clearDanmaku()
+        if (!keepControlsVisible()) setControls(false)
+    }
+
+    fun suspendEmbedded() {
+        resumeAfterTab = job?.isActive == true &&
+            snapshot.phase !in setOf(PlaybackPhase.PAUSED, PlaybackPhase.ENDED, PlaybackPhase.FAILED)
+        stop()
+        dismissControls()
+    }
+
+    fun releaseEmbeddedSession() {
+        suspendedPosition = snapshot.positionMs.takeIf { it > 0 }
+        job?.cancel()
+        job = null
+        danmakuJob?.cancel()
+        player?.let(::retirePlayer)
+        proxy?.close()
+        proxy = null
+        resumeAfterTab = false
+    }
+
+    fun resumeEmbedded() {
+        start()
+        if (activeItem != null && job == null) startItem()
+        else if (surface != null) resumeOnSurface()
+    }
+
+    private fun resumeOnSurface() {
+        if (!playbackForeground || !resumeAfterTab) return
+        resumeAfterTab = false
+        player?.play()
+    }
+
+    private fun displayCover(url: String?) {
+        if (coverUrl == url) return
+        coverUrl = url
+        CardImageLoader.loadPlayerCover(binding.videoCoverImage, url)
     }
 
     private fun startItem() {
@@ -239,9 +426,13 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         saveProgress()
         if (panel == "comments" && activeItem?.id != item.id) closePanel()
         activeItem = item
+        if (panel == "menu") {
+            playerMenu.updateCurrentEpisode(item.id)
+            playerMenu.updateResolution(0)
+        }
         job?.cancel()
         danmakuJob?.cancel(); danmakuMessages = emptyList(); lastDanmakuPosition = -1
-        binding.danmaku.animate().cancel(); binding.danmaku.visibility = View.GONE
+        clearDanmaku()
         val previousPlayer = player
         if (activeStandby && previousPlayer?.state?.value?.failure?.code == PlaybackErrorCode.OUTPUT_FAILED) {
             standbyDecoderEnabled = false
@@ -286,15 +477,24 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         pendingSeekTarget = null
         binding.videoCover.visibility = View.VISIBLE
         binding.noVideoStream.isVisible = false
-        CardImageLoader.loadCover(binding.videoCoverImage, item.cover)
+        displayCover(item.cover)
         binding.title.text = item.title.ifBlank { "视频" }
-        binding.eyebrow.text = item.video?.let { "@${item.author}   赞 ${it.likeCount} · 评论 ${it.commentCount}   ${formatVideoDuration(it.durationMs)}" } ?: "直播 · ${item.author}"
-        listOf(binding.actionComments, binding.actionDanmaku).forEach { it.visibility = if (item.video != null) View.VISIBLE else View.GONE }
+        val socialAvailable = item.video?.let(playbackData::supportsEpisodeSocial) == true
+        binding.eyebrow.text = when {
+            item.live -> "直播 · ${item.author}"
+            item.series != null && item.video == null -> getString(R.string.player_recommend_preview)
+            socialAvailable -> item.video?.let { "@${item.author}   赞 ${it.likeCount} · 评论 ${it.commentCount}   ${formatVideoDuration(it.durationMs)}" }
+            else -> ""
+        }
+        binding.actionComments.isVisible = socialAvailable
+        binding.actionDanmaku.isVisible = socialAvailable
         binding.actionAuthor.visibility = if (item.video?.authorSecUid?.isNotBlank() == true) View.VISIBLE else View.GONE
         binding.actionDanmakuLabel.text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"
-        if (danmakuEnabled && item.video != null) loadDanmaku(item)
-        binding.status.text = "正在加载"
-        setControls(false)
+        if (danmakuEnabled && socialAvailable) loadDanmaku(item)
+        binding.status.text = ""
+        if (!keepControlsVisible()) setControls(false)
+        val positionToRestore = suspendedPosition
+        suspendedPosition = null
         job = lifecycleScope.launch {
             var searchingForPicture = false
             try {
@@ -304,7 +504,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     return@launch
                 }
                 if (stopWait === previousStop) stopWait = null
-                restoreMs = item.video?.let { video ->
+                restoreMs = positionToRestore ?: item.video?.let { video ->
                     playbackData.resumePosition(video)
                 } ?: 0L
                 android.util.Log.i("LanternPlayback", "switch prepared elapsedMs=${SystemClock.elapsedRealtime() - startedAt} standby=${preparedPlayer != null} restore=${restoreMs > 1000}")
@@ -386,9 +586,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     }
                     if (hasPicture && value.phase == PlaybackPhase.PLAYING && !attemptPlayed) {
                         attemptPlayed = true
-                        if (seriesId != null) {
-                            setResult(RESULT_OK, Intent().putExtra(SeriesDetailActivity.EXTRA_EPISODE_ID, item.id))
-                        }
+                        onEpisodePlaying(item.id)
                         searchingForPicture = false
                         binding.noVideoStream.isVisible = false
                         if (!item.live) mediaRoutes.recordStart(mediaUrl, SystemClock.elapsedRealtime() - attemptStartedAt)
@@ -408,14 +606,19 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                     val playing = value.phase == PlaybackPhase.PLAYING
                     binding.playIndicator.setImageResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play)
                     binding.playIndicator.contentDescription = getString(if (playing) R.string.player_pause else R.string.player_play)
+                    if (value.phase == PlaybackPhase.PLAYING && onBrowse != null && !playbackForeground) {
+                        created.pause()
+                    }
                     if (value.phase == PlaybackPhase.ENDED && !handledEnd && !item.live) {
                         handledEnd = true
                         saveProgress()
-                        if (playbackPreferences.autoNext && itemIndex < items.lastIndex) {
+                        if ((onBrowse == null || playbackForeground) && playbackPreferences.autoNext &&
+                            (browsing || itemIndex < items.lastIndex)
+                        ) {
                             changeVideo(1)
                             return@first false
                         }
-                        setControls(true)
+                        if (!browsing) setControls(true)
                     }
                     updateKeepScreenOn()
                     if (hasPicture && !restored && value.seekable && value.durationMs != null && value.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED)) {
@@ -446,13 +649,14 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                         PlaybackPhase.PLAYING -> if (!hasPicture) "正在加载画面" else if (remoteSeek != null) "松开确认跳转" else if (pendingSeekTarget != null || queuedSeekTarget != null) "正在跳转" else "正在播放"
                         PlaybackPhase.PAUSED -> if (remoteSeek != null) "松开确认跳转" else if (pendingSeekTarget != null || queuedSeekTarget != null) "正在跳转" else "已暂停"
                         PlaybackPhase.FAILED -> "播放失败：${value.failure?.code ?: "未知错误"}，按确认重试"
-                        PlaybackPhase.ENDED -> if (seriesId != null && itemIndex == items.lastIndex) getString(R.string.series_end) else "播放结束"
-                        else -> "正在加载"
+                        PlaybackPhase.ENDED -> if (inSeries && itemIndex == items.lastIndex) getString(R.string.series_end) else "播放结束"
+                        else -> ""
                     }
                     renderPosition()
                     if (value.phase == PlaybackPhase.FAILED && !searchingForPicture) setControls(true)
                     else scheduleControlsHide()
                     placePicture()
+                    if (panel == "menu") playerMenu.updateResolution(videoResolution())
                     value.phase == PlaybackPhase.FAILED
                 }
                 val code = rejection?.code ?: failure.failure?.code
@@ -560,9 +764,9 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         }
         val resource = requireNotNull(demoResource)
         val sample = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val file = File(cacheDir, "${resources.getResourceEntryName(resource)}-v1.mp4")
+            val file = File(activity.cacheDir, "${resources.getResourceEntryName(resource)}-v1.mp4")
             if (!file.isFile) {
-                val temporary = File.createTempFile("demo-clip-", ".mp4", cacheDir)
+                val temporary = File.createTempFile("demo-clip-", ".mp4", activity.cacheDir)
                 try {
                     resources.openRawResource(resource).use { input ->
                         temporary.outputStream().use { output -> input.copyTo(output) }
@@ -577,7 +781,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         return ParcelFileDescriptor.open(sample, ParcelFileDescriptor.MODE_READ_ONLY).use { player.load(it) }
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    fun handleKey(event: KeyEvent): Boolean {
+        if (!binding.root.hasFocus()) return false
         if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
             scheduleControlsHide(restart = true)
         }
@@ -588,34 +793,36 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             }
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.action == KeyEvent.ACTION_DOWN &&
                 binding.panelList.hasFocus()) maybeLoadMoreComments(binding.panelList.selectedPosition)
-            return super.dispatchKeyEvent(event)
+            return false
         }
         val controlsVisible = binding.bottomControls.visibility == View.VISIBLE
         val actionsFocused = controlActions().any { it.hasFocus() }
         val playFocused = binding.playIndicator.hasFocus()
         if (controlsVisible && event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && !playFocused) binding.playIndicator.requestFocus()
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    if (playFocused) onFocusAboveControls() else binding.playIndicator.requestFocus()
+                }
                 if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && !actionsFocused) {
-                    (lastFocusedAction?.takeIf { it.visibility == View.VISIBLE } ?: binding.actionNext).requestFocus()
+                    (lastFocusedAction?.takeIf { it.isShown } ?: controlActions().first { it.isShown }).requestFocus()
                 }
             }
             return true
         }
         if (actionsFocused && event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) {
-            return super.dispatchKeyEvent(event)
+            return false
         }
         val supported = event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS,
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-        if (!supported) return super.dispatchKeyEvent(event)
+        if (!supported) return false
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             handleSeekKey(event)
             return true
         }
         if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return true
         when (event.keyCode) {
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> openActions()
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> openPlayerMenu(settings = event.keyCode == KeyEvent.KEYCODE_SETTINGS)
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> changeVideo(-1)
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> changeVideo(1)
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -630,9 +837,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         return true
     }
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (::binding.isInitialized && binding.bottomControls.isVisible) scheduleControlsHide(restart = true)
-        return super.dispatchTouchEvent(event)
+    fun handleTouch() {
+        if (binding.bottomControls.isVisible) scheduleControlsHide(restart = true)
     }
 
     private fun handleSeekKey(event: KeyEvent) {
@@ -692,12 +898,16 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         binding.time.text = "${formatTime(displayed)} / ${duration?.let(::formatTime) ?: "--:--"}"
     }
     private fun changeVideo(delta: Int, showEndControls: Boolean = true) {
+        if (browsing && onBrowse != null) {
+            onBrowse.invoke(delta)
+            return
+        }
         val target = itemIndex + delta
         if (target !in items.indices) {
             setControls(showEndControls)
             binding.status.text = when {
-                seriesId != null && delta < 0 -> getString(R.string.series_first_episode)
-                seriesId != null -> getString(R.string.series_end)
+                inSeries && delta < 0 -> getString(R.string.series_first_episode)
+                inSeries -> getString(R.string.series_end)
                 delta < 0 -> "已经是第一个视频"
                 else -> "已经是最后一个视频"
             }
@@ -711,11 +921,19 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     private fun setControls(visible: Boolean) {
         if (!visible && binding.bottomControls.hasFocus()) binding.root.requestFocus()
         binding.bottomControls.isVisible = visible
+        onControlsVisibility(visible)
         scheduleControlsHide(restart = true)
     }
 
+    fun dismissControls() {
+        if (panel.isNotEmpty()) closePanel()
+        setControls(false)
+    }
+
+    fun focusControls() = if (binding.bottomControls.isVisible) binding.playIndicator.requestFocus() else binding.root.requestFocus()
+
     private fun canAutoHideControls(): Boolean =
-        ::binding.isInitialized && playbackForeground && binding.bottomControls.isVisible && panel.isEmpty() &&
+        playbackForeground && binding.bottomControls.isVisible && panel.isEmpty() && !keepControlsVisible() &&
             (snapshot.phase == PlaybackPhase.PLAYING || snapshot.phase == PlaybackPhase.PAUSED) &&
             remoteSeek == null && queuedSeekTarget == null && pendingSeekTarget == null
 
@@ -731,7 +949,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         hideScheduled = false
     }
     private fun configurePlaybackTouch() {
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        val touchSlop = ViewConfiguration.get(activity).scaledTouchSlop
         val swipeDistance = maxOf(touchSlop * 3f, resources.designPoints(48f).toFloat())
         var downX = 0f
         var downY = 0f
@@ -777,6 +995,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         }
     }
     private fun showPlaybackControls() {
+        if (activeItem == null && onBrowse == null) return
         setControls(true)
         binding.playIndicator.requestFocus()
     }
@@ -787,81 +1006,128 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             else -> player?.play()
         }
     }
-    private fun openActions() {
+    private fun openPlayerMenu(settings: Boolean) {
+        val item = activeItem ?: return
         cancelRemoteSeek()
-        if (panel.isEmpty()) settingsPosition = 0
-        showPanel("actions")
-        binding.panelTitle.setText(R.string.player_settings)
-        val item = items[itemIndex]
-        val actions: List<Pair<String, () -> Unit>> = if (item.video == null) emptyList() else buildList {
-            add("查看评论" to { handleAction(0, item) })
-            if (item.video.authorSecUid.isNotBlank()) add("作者主页" to { handleAction(1, item) })
-            add("自动连播：${if (playbackPreferences.autoNext) "开" else "关"}" to {
-                playbackPreferences.autoNext = !playbackPreferences.autoNext; openActions()
-            })
-            add("播放倍速：${formatSpeed(playbackPreferences.speed)}" to { openSpeedChoices() })
-            add("弹幕显示：${if (danmakuEnabled) "开" else "关"}" to { handleAction(8, item); openActions() })
-            add("弹幕速度：${listOf("慢", "标准", "快")[playbackPreferences.danmakuSpeed]}" to {
-                openChoices("弹幕速度", listOf("慢", "标准", "快"), playbackPreferences.danmakuSpeed) { playbackPreferences.danmakuSpeed = it; openActions() }
-            })
-            add("弹幕字号：${listOf("小", "标准", "大")[playbackPreferences.danmakuSize]}" to {
-                openChoices("弹幕字号", listOf("小", "标准", "大"), playbackPreferences.danmakuSize) { playbackPreferences.danmakuSize = it; applyDanmakuAppearance(); openActions() }
-            })
-            add("弹幕不透明度：${listOf("40%", "70%", "100%")[playbackPreferences.danmakuOpacity]}" to {
-                openChoices("弹幕不透明度", listOf("40%", "70%", "100%"), playbackPreferences.danmakuOpacity) { playbackPreferences.danmakuOpacity = it; applyDanmakuAppearance(); openActions() }
-            })
-        }
-        val rows = actions.map { it.first }.ifEmpty { listOf("当前直播暂无可用操作") }
-        val select: (Int) -> Unit = { index ->
-            settingsPosition = index
-            actions.getOrNull(index)?.second?.invoke()
-        }
-        val current = binding.panelList.adapter as? RowAdapter
-        if (current?.isSettings == true) current.updateSettings(rows, select)
-        else binding.panelList.adapter = RowAdapter(rows, select, isSettings = true)
-        focusPanelRow(settingsPosition.coerceIn(rows.indices))
+        showPanel("menu")
+        val danmakuAvailable = item.video?.let(playbackData::supportsEpisodeSocial) == true
+        playerMenu.show(playbackData.seriesDetail, item, settings, videoResolution(), timerMinutes, danmakuAvailable)
     }
-    private fun openChoices(title: String, options: List<String>, current: Int, onSelect: (Int) -> Unit) {
-        panel = "choices"
-        binding.panelTitle.text = title
-        binding.panelList.adapter = RowAdapter(options.mapIndexed { index, label -> if (index == current) "$label  ✓" else label }, onSelect)
-        val selected = current.coerceIn(0, options.lastIndex)
-        focusPanelRow(selected)
+
+    private fun selectEpisode(episode: SeriesEpisode) {
+        if (browsing && onSelectEpisode != null) {
+            closePanel()
+            onSelectEpisode.invoke(episode)
+            return
+        }
+        val target = items.indexOfFirst { it.id == episode.video.id }
+        if (target < 0) return
+        closePanel()
+        if (target != itemIndex) changeVideo(target - itemIndex)
     }
-    private fun openSpeedChoices() {
-        val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-        val selected = speeds.indexOf(playbackPreferences.speed).coerceAtLeast(0)
-        openChoices("播放倍速", speeds.map(::formatSpeed), selected) { index ->
-            val target = speeds[index]
-            val currentPlayer = player
-            if (currentPlayer == null || currentPlayer.setSpeed(target.toDouble()) is CommandResult.Rejected) {
-                android.widget.Toast.makeText(this, "当前视频暂不支持切换倍速", android.widget.Toast.LENGTH_SHORT).show()
-                return@openChoices
+
+    private fun setPlaybackSpeed(target: Float, onConfirmed: () -> Unit) {
+        val currentPlayer = player
+        val generation = currentPlayer?.state?.value?.generation
+        if (currentPlayer == null || currentPlayer.setSpeed(target.toDouble()) is CommandResult.Rejected) {
+            Toast.makeText(activity, R.string.player_menu_speed_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        speedChangeJob?.cancel()
+        speedChangeJob = lifecycleScope.launch {
+            val confirmed = kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                currentPlayer.state.first { it.generation == generation && kotlin.math.abs(it.speed - target) < 0.01 }
             }
-            lifecycleScope.launch {
-                val generation = currentPlayer.state.value.generation
-                val confirmed = kotlinx.coroutines.withTimeoutOrNull(4_000) {
-                    currentPlayer.state.first { it.generation == generation && kotlin.math.abs(it.speed - target) < 0.01 }
-                }
-                if (player !== currentPlayer || currentPlayer.state.value.generation != generation) return@launch
-                if (confirmed != null) playbackPreferences.speed = target
-                else android.widget.Toast.makeText(this@TvPlayerActivity, "倍速切换未确认", android.widget.Toast.LENGTH_SHORT).show()
-                if (panel == "choices") openActions()
+            if (player !== currentPlayer || currentPlayer.state.value.generation != generation) return@launch
+            if (confirmed != null) {
+                playbackPreferences.speed = target
+                onConfirmed()
+            } else {
+                Toast.makeText(activity, R.string.player_menu_speed_unconfirmed, Toast.LENGTH_SHORT).show()
             }
         }
     }
-    private fun formatSpeed(value: Float): String = if (value == 1f) "1.0x" else "${value}x"
+
+    private fun setStopTimer(minutes: Int) {
+        handler.removeCallbacks(stopOnTimer)
+        timerMinutes = minutes
+        timerEndsAt = 0L
+        if (minutes > 0) {
+            val duration = minutes * 60_000L
+            timerEndsAt = SystemClock.elapsedRealtime() + duration
+            handler.postDelayed(stopOnTimer, duration)
+        }
+    }
+
+    private fun restartEpisode() {
+        val currentPlayer = player
+        if (currentPlayer == null || currentPlayer.seekTo(0, SeekMode.ACCURATE) is CommandResult.Rejected) {
+            Toast.makeText(activity, R.string.player_menu_restart_unavailable, Toast.LENGTH_SHORT).show()
+            return
+        }
+        handler.removeCallbacks(commitQueuedSeek)
+        queuedSeekTarget = null
+        pendingSeekTarget = 0
+        pendingSeekStartedMs = SystemClock.elapsedRealtime()
+        clearDanmaku()
+        lastDanmakuPosition = -1
+        currentPlayer.play()
+        closePanel()
+    }
+
+    private fun videoResolution(): Int {
+        val media = snapshot.mediaInfo ?: return 0
+        return minOf(media.videoWidth ?: 0, media.videoHeight ?: 0)
+    }
+
+    private fun setDanmaku(enabled: Boolean) {
+        danmakuEnabled = enabled
+        playbackPreferences.danmakuEnabled = enabled
+        binding.actionDanmakuLabel.text = if (enabled) "弹幕：开" else "弹幕：关"
+        if (enabled) {
+            activeItem?.let(::loadDanmaku)
+        } else {
+            danmakuJob?.cancel()
+            danmakuMessages = emptyList()
+            clearDanmaku()
+        }
+    }
+
     private fun applyDanmakuAppearance() {
-        binding.danmaku.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PT, listOf(26f, 32f, 40f)[playbackPreferences.danmakuSize])
-        binding.danmaku.alpha = listOf(0.4f, 0.7f, 1f)[playbackPreferences.danmakuOpacity]
+        val textSize = listOf(16f, 18f, 20f)[playbackPreferences.danmakuSize]
+        val opacity = listOf(0.4f, 0.7f, 1f)[playbackPreferences.danmakuOpacity]
+        danmakuRows.forEachIndexed { index, row ->
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSize)
+            row.alpha = opacity
+            if (index >= playbackPreferences.danmakuRows) clearDanmakuRow(row)
+        }
     }
+
+    private fun clearDanmaku() {
+        danmakuRows.forEach(::clearDanmakuRow)
+    }
+
+    private fun clearDanmakuRow(row: TextView) {
+        row.animate().withEndAction(null).cancel()
+        row.visibility = View.GONE
+    }
+
     private fun showPanel(name: String) {
-        if (panel.isEmpty()) panelReturnFocus = currentFocus
+        if (panel.isEmpty()) {
+            panelReturnFocus = activity.currentFocus
+            controlsBeforeMenu = binding.bottomControls.isVisible
+        }
         if (panel == "comments" && name != panel) clearCommentsPanel()
         panel = name
         cancelControlsHide()
-        binding.panel.isVisible = true
-        binding.panelList.isVisible = true
+        if (name == "menu") {
+            setControls(false)
+            binding.panel.isVisible = false
+        } else {
+            playerMenu.hide()
+            binding.panel.isVisible = true
+            binding.panelList.isVisible = true
+        }
     }
 
     private fun focusPanelRow(position: Int) {
@@ -873,10 +1139,12 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
 
     private fun closePanel() {
         val wasComments = panel == "comments"
+        val wasMenu = panel == "menu"
         panel = ""
         if (wasComments) clearCommentsPanel()
         binding.panel.isVisible = false
-        setControls(true)
+        playerMenu.hide()
+        setControls(!wasMenu || controlsBeforeMenu)
         if (panelReturnFocus?.takeIf { it.isShown }?.requestFocus() != true) binding.root.requestFocus()
         panelReturnFocus = null
     }
@@ -927,22 +1195,16 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
                 renderComments(playbackData.comments.value)
             }
             1 -> {
-                if (video.authorSecUid.isBlank()) { android.widget.Toast.makeText(this, "作者信息不可用", android.widget.Toast.LENGTH_SHORT).show(); return }
+                if (video.authorSecUid.isBlank()) { android.widget.Toast.makeText(activity, "作者信息不可用", android.widget.Toast.LENGTH_SHORT).show(); return }
                 closePanel()
-                startActivity(Intent(this, AuthorActivity::class.java).putExtra("author_sec_uid", video.authorSecUid))
+                activity.startActivity(Intent(activity, AuthorActivity::class.java).putExtra("author_sec_uid", video.authorSecUid))
             }
-            8 -> {
-                danmakuEnabled = !danmakuEnabled
-                playbackPreferences.danmakuEnabled = danmakuEnabled
-                binding.actionDanmakuLabel.text = if (danmakuEnabled) "弹幕：开" else "弹幕：关"
-                if (danmakuEnabled) {
-                    loadDanmaku(item)
-                } else { danmakuJob?.cancel(); binding.danmaku.animate().cancel(); binding.danmaku.visibility = View.GONE }
-            }
+            8 -> setDanmaku(!danmakuEnabled)
         }
     }
     private fun loadDanmaku(item: CardItem) {
         val video = item.video ?: return
+        if (!playbackData.supportsEpisodeSocial(video)) return
         danmakuJob?.cancel()
         danmakuJob = lifecycleScope.launch {
             try {
@@ -953,8 +1215,8 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 if (activeItem?.id == item.id) {
-                    danmakuEnabled = false; binding.actionDanmakuLabel.text = "弹幕：关"
-                    android.widget.Toast.makeText(this@TvPlayerActivity, "弹幕加载失败", android.widget.Toast.LENGTH_SHORT).show()
+                    setDanmaku(false)
+                    android.widget.Toast.makeText(activity, "弹幕加载失败", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -963,14 +1225,21 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         if (!danmakuEnabled || danmakuMessages.isEmpty()) return
         val previous = lastDanmakuPosition
         lastDanmakuPosition = position
-        if (previous < 0 || position < previous || position - previous > 3000 || binding.danmaku.visibility == View.VISIBLE) return
-        val next = danmakuMessages.firstOrNull { it.offsetMs in (previous + 1)..position } ?: return
-        binding.danmaku.text = next.text
-        binding.danmaku.visibility = View.VISIBLE
-        binding.danmaku.post {
-            binding.danmaku.translationX = binding.danmaku.width.toFloat()
-            val duration = listOf(13_000L, 9_000L, 6_000L)[playbackPreferences.danmakuSpeed]
-            binding.danmaku.animate().translationX(-binding.root.width.toFloat()).setDuration(duration).withEndAction { binding.danmaku.visibility = View.GONE }.start()
+        if (previous < 0 || position < previous || position - previous > 3000) return
+        val availableRows = danmakuRows.take(playbackPreferences.danmakuRows).filter { !it.isVisible }
+        val messages = danmakuMessages.asSequence().filter { it.offsetMs in (previous + 1)..position }
+        val duration = listOf(14_000L, 11_000L, 8_000L)[playbackPreferences.danmakuSpeed]
+        val generation = playbackGeneration
+        availableRows.asSequence().zip(messages).forEach { (row, message) ->
+            row.text = message.text
+            row.translationX = binding.danmaku.width.toFloat()
+            row.isVisible = true
+            row.doOnLayout {
+                if (row.isVisible && generation == playbackGeneration) {
+                    row.animate().translationX(-row.width.toFloat()).setDuration(duration)
+                        .withEndAction { row.isVisible = false }.start()
+                }
+            }
         }
     }
     private fun saveProgress() {
@@ -989,8 +1258,26 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         if (w.toFloat() / h > ratio) { height = h; width = (h * ratio).toInt() } else { width = w; height = (w / ratio).toInt() }
         val old = binding.video.layoutParams as FrameLayout.LayoutParams
         if (old.width != width || old.height != height) { old.width = width; old.height = height; binding.video.layoutParams = old }
+        val fillX = w.toFloat() / width.coerceAtLeast(1)
+        val fillY = h.toFloat() / height.coerceAtLeast(1)
+        val crop = maxOf(fillX, fillY)
+        val mode = playbackPreferences.pictureMode
+        binding.video.scaleX = when (mode) {
+            PictureMode.FIT -> 1f
+            PictureMode.CROP -> crop
+            PictureMode.STRETCH -> fillX
+        }
+        binding.video.scaleY = when (mode) {
+            PictureMode.FIT -> 1f
+            PictureMode.CROP -> crop
+            PictureMode.STRETCH -> fillY
+        }
     }
-    override fun surfaceCreated(holder: SurfaceHolder) { surface = holder.surface; player?.setSurface(holder.surface) }
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        surface = holder.surface
+        player?.setSurface(holder.surface)
+        resumeOnSurface()
+    }
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
     override fun surfaceDestroyed(holder: SurfaceHolder) { surface = null; player?.setSurface(null) }
     private fun updateKeepScreenOn() {
@@ -998,12 +1285,40 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         if (keep) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
-    override fun onPause() {
-        super.onPause()
+    fun start() {
+        playbackForeground = true
+        updateKeepScreenOn()
+        scheduleControlsHide()
     }
-    override fun onStart() { super.onStart(); playbackForeground = true; updateKeepScreenOn(); scheduleControlsHide() }
-    override fun onStop() { playbackForeground = false; warmupJob?.cancel(); warmupJob = null; warmup?.close(); warmup = null; updateKeepScreenOn(); saveProgress(); cancelControlsHide(); handler.removeCallbacks(commitQueuedSeek); cancelRemoteSeek(); queuedSeekTarget = null; player?.pause(); super.onStop() }
-    override fun onDestroy() { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); warmupJob?.cancel(); warmup?.close(); warmup = null; job?.cancel(); player?.setSurface(null); player?.close(); player = null; proxy?.close(); proxy = null; handler.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    fun stop() {
+        playbackForeground = false
+        warmupJob?.cancel()
+        warmupJob = null
+        warmup?.close()
+        warmup = null
+        updateKeepScreenOn()
+        saveProgress()
+        cancelControlsHide()
+        handler.removeCallbacks(commitQueuedSeek)
+        cancelRemoteSeek()
+        queuedSeekTarget = null
+        player?.pause()
+    }
+
+    fun release() {
+        stop()
+        binding.video.holder.removeCallback(this)
+        job?.cancel()
+        danmakuJob?.cancel()
+        speedChangeJob?.cancel()
+        player?.setSurface(null)
+        player?.close()
+        player = null
+        proxy?.close()
+        proxy = null
+        handler.removeCallbacksAndMessages(null)
+    }
 }
 
 private class CommentAdapter : ListAdapter<ShortComment, CommentAdapter.Holder>(object : DiffUtil.ItemCallback<ShortComment>() {
@@ -1026,27 +1341,6 @@ private class CommentAdapter : ListAdapter<ShortComment, CommentAdapter.Holder>(
     override fun onViewRecycled(holder: Holder) {
         CardImageLoader.clear(holder.binding.avatar)
         super.onViewRecycled(holder)
-    }
-}
-
-private class RowAdapter(
-    private var data: List<String>,
-    private var onClick: (Int) -> Unit,
-    val isSettings: Boolean = false,
-) : RecyclerView.Adapter<RowAdapter.Holder>() {
-    class Holder(val binding: ItemPlayerRowBinding) : RecyclerView.ViewHolder(binding.root)
-    fun updateSettings(rows: List<String>, onSelect: (Int) -> Unit) {
-        val previous = data
-        data = rows
-        onClick = onSelect
-        if (previous.size != rows.size) notifyDataSetChanged()
-        else rows.indices.filter { previous[it] != rows[it] }.forEach(::notifyItemChanged)
-    }
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(ItemPlayerRowBinding.inflate(LayoutInflater.from(parent.context), parent, false))
-    override fun getItemCount() = data.size
-    override fun onBindViewHolder(holder: Holder, position: Int) {
-        holder.binding.root.text = data[position]
-        holder.binding.root.setOnClickListener { holder.bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION }?.let(onClick) }
     }
 }
 

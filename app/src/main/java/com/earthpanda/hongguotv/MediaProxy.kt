@@ -1,5 +1,6 @@
 package com.earthpanda.hongguotv
 
+import com.earthpanda.hongguotv.data.SeriesEpisodeService
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -41,7 +42,7 @@ internal val MEDIA_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
 /** One playback's loopback-only bridge. Serves range requests and HLS media. */
 internal class MediaProxy(private val upstream: String,
-    private val validateUpstream: (HttpUrl) -> Boolean = ::safeUpstream) : Closeable {
+    private val validateUpstream: (HttpUrl) -> Boolean = { safeUpstream(it) || SeriesEpisodeService.acceptsDebugMedia(it) }) : Closeable {
     private val server = ServerSocket().apply { reuseAddress = false; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 4) }
     private val token = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")
     private val workers = Executors.newFixedThreadPool(3)

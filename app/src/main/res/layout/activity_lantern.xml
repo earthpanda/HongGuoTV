@@ -1,36 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@color/lantern_home_background" android:orientation="vertical" android:paddingHorizontal="68pt" android:paddingVertical="30pt"
-    android:clipChildren="true" android:clipToPadding="false">
-    <FrameLayout android:layout_width="match_parent" android:layout_height="72pt"
-        android:layout_marginBottom="16pt">
-        <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_gravity="center" android:orientation="horizontal" android:gravity="center">
-            <TextView android:id="@+id/recommend" style="@style/LanternHomeTab" android:text="@string/home_recommend" />
-            <TextView android:id="@+id/real_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_real_drama" />
-            <TextView android:id="@+id/comic_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_comic_drama" />
-            <TextView android:id="@+id/ai_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ai_drama" />
-            <TextView android:id="@+id/ranking" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ranking" />
-            <TextView android:id="@+id/mine" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_mine" />
-            <TextView android:id="@+id/search" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_search" />
+    android:background="@color/lantern_home_background">
+    <FrameLayout android:id="@+id/recommendation_host" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:visibility="gone">
+        <include android:id="@+id/recommendation_player" layout="@layout/activity_tv_player" />
+        <TextView android:id="@+id/recommendation_status" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="center"
+            android:textColor="@color/lantern_home_foreground_muted"
+            android:textSize="23pt" android:visibility="gone" />
+    </FrameLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:paddingHorizontal="68pt" android:paddingVertical="30pt"
+        android:clipChildren="true" android:clipToPadding="false">
+        <FrameLayout android:id="@+id/home_tabs" android:layout_width="match_parent" android:layout_height="72pt"
+            android:layout_marginBottom="16pt">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_gravity="center" android:orientation="horizontal" android:gravity="center">
+                <TextView android:id="@+id/recommend" style="@style/LanternHomeTab" android:text="@string/home_recommend" />
+                <TextView android:id="@+id/real_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_real_drama" />
+                <TextView android:id="@+id/comic_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_comic_drama" />
+                <TextView android:id="@+id/ai_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ai_drama" />
+                <TextView android:id="@+id/ranking" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ranking" />
+                <TextView android:id="@+id/mine" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_mine" />
+                <TextView android:id="@+id/search" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_search" />
+            </LinearLayout>
+        </FrameLayout>
+        <include android:id="@+id/ranking_boards" layout="@layout/view_ranking_boards" />
+        <LinearLayout android:id="@+id/library_tabs" android:layout_width="match_parent" android:layout_height="66pt"
+            android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone">
+            <TextView android:id="@+id/history" style="@style/LanternAccountTab" android:text="@string/library_history" />
+            <TextView android:id="@+id/favorites" style="@style/LanternAccountTab" android:text="@string/library_favorite" />
         </LinearLayout>
-    </FrameLayout>
-    <include android:id="@+id/ranking_boards" layout="@layout/view_ranking_boards" />
-    <LinearLayout android:id="@+id/library_tabs" android:layout_width="match_parent" android:layout_height="66pt"
-        android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone">
-        <TextView android:id="@+id/history" style="@style/LanternAccountTab" android:text="@string/library_history" />
-        <TextView android:id="@+id/favorites" style="@style/LanternAccountTab" android:text="@string/library_favorite" />
+        <TextView android:id="@+id/home_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
+        <FrameLayout android:id="@+id/home_grid_host" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginStart="-68pt" android:layout_marginEnd="-68pt" android:clipChildren="true">
+            <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false" />
+            <TextView android:id="@+id/catalog_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="center" android:text="@string/home_catalog_empty"
+                android:textColor="@color/lantern_home_foreground_muted" android:textSize="23pt" android:visibility="gone" />
+            <TextView android:id="@+id/catalog_retry" style="@style/LanternHomeTab"
+                android:layout_gravity="center" android:text="@string/series_retry" android:visibility="gone" />
+            <TextView android:id="@+id/library_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:textColor="@color/lantern_home_foreground_muted" android:textSize="23pt" android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
-    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
-    <FrameLayout android:id="@+id/home_grid_host" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginStart="-68pt" android:layout_marginEnd="-68pt" android:clipChildren="true">
-        <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false" />
-        <TextView android:id="@+id/catalog_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_gravity="center" android:text="@string/home_catalog_empty"
-            android:textColor="@color/lantern_home_foreground_muted" android:textSize="23pt" android:visibility="gone" />
-        <TextView android:id="@+id/catalog_retry" style="@style/LanternHomeTab"
-            android:layout_gravity="center" android:text="@string/series_retry" android:visibility="gone" />
-        <TextView android:id="@+id/library_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:textColor="@color/lantern_home_foreground_muted" android:textSize="23pt" android:visibility="gone" />
-    </FrameLayout>
-</LinearLayout>
+</FrameLayout>

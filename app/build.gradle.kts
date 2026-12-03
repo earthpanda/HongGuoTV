@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val episodeServiceUrl = providers.gradleProperty("episodeServiceUrl").orElse("").get().trim()
+require(episodeServiceUrl.none { it.isISOControl() || it == '"' || it == '\\' }) {
+    "episodeServiceUrl must be a URL"
+}
+
 android {
     namespace = "com.earthpanda.hongguotv"
     compileSdk = 35
@@ -15,6 +20,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "EPISODE_SERVICE_URL", "\"$episodeServiceUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -35,6 +41,7 @@ android {
     }
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     packaging {

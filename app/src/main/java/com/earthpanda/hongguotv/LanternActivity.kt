@@ -4,8 +4,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.leanback.widget.VerticalGridView
@@ -69,7 +71,7 @@ class LanternActivity : DesignPointsActivity() {
     private var rankingSection = Section.RANKING
     private var tabLoadJob: Job? = null
     private var nextAutoLoadMs = 0L
-    private val adapter = HomeRowAdapter(::playCard)
+    private lateinit var recommendation: RecommendationPlayback
     private val catalogGrids = mutableMapOf<Section, VerticalGridView>()
     private lateinit var visibleGrid: VerticalGridView
     private val libraryAdapter = HomeRowAdapter(::playCard, ::openHistoryDetails)
@@ -105,6 +107,13 @@ class LanternActivity : DesignPointsActivity() {
     private val activeGrid get() = visibleGrid
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::binding.isInitialized) {
+            if (section == Section.RECOMMEND && binding.recommendationHost.isShown) {
+                if (recommendation.onKey(event)) return true
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && binding.recommend.hasFocus() &&
+                    !binding.catalogRetry.isShown
+                ) return recommendation.focusControls()
+            }
             if (section.isRanking && event.action == KeyEvent.ACTION_DOWN && moveThroughRankingTabs(event)) return true
             if (tabLoadJob != null &&
                 (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
@@ -212,7 +221,7 @@ class LanternActivity : DesignPointsActivity() {
         val card = page.cards.getOrNull(index) ?: return
         val series = card.series ?: return
         val destination = when (section) {
-            Section.RECOMMEND, Section.HISTORY -> TvPlayerActivity.seriesIntent(this, series.id)
+            Section.HISTORY -> TvPlayerActivity.seriesIntent(this, series.id)
             else -> SeriesDetailActivity.intent(this, series.id)
         }
         if (section.isLibrary) {
@@ -239,11 +248,30 @@ class LanternActivity : DesignPointsActivity() {
         binding = ActivityLanternBinding.inflate(layoutInflater)
         binding.search.isVisible = searchEnabled
         setContentView(binding.root)
+        showFullscreen()
+        val content = (application as HongGuoTvApplication).container.content
+        val playbackData = ViewModelProvider(this, viewModelFactory {
+            initializer { PlaybackDataViewModel(content, emptyList(), 0) }
+        })[PlaybackDataViewModel::class.java]
+        recommendation = RecommendationPlayback(
+            this, binding.recommendationPlayer, binding.recommendationStatus, homeViewModel, playbackData,
+            onControlsVisibility = ::showRecommendationControls,
+            onFocusTabs = { binding.recommend.requestFocus() },
+            tabsHaveFocus = { binding.homeTabs.hasFocus() },
+        )
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (section == Section.RECOMMEND && recommendation.onBack()) return
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        })
         binding.root.post { if (!isFinishing && !isDestroyed) PlaybackBootstrap.prepare(applicationContext, lifecycleScope) }
-        loadingIndicator = PageLoadingIndicator(this, binding.status, followStatusLoading = false)
+        loadingIndicator = PageLoadingIndicator(this, binding.homeStatus, followStatusLoading = false)
         visibleGrid = binding.list
         binding.list.configureHomeGrid()
-        binding.list.adapter = adapter
+        binding.list.adapter = libraryAdapter
         val browseTabs = Section.entries.filter { it.isBrowseFeed && (!it.isRanking || it == Section.RANKING) }
         val entryControls = browseTabs.map(::tabForSection).toSet() + binding.search
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
@@ -263,7 +291,12 @@ class LanternActivity : DesignPointsActivity() {
         browseTabs.forEach { target ->
             val tab = tabForSection(target)
             val select = { selectFeed(if (target.isRanking) rankingSection else target) }
-            tab.setOnClickListener { select() }
+            tab.setOnClickListener {
+                select()
+                if (target == Section.RECOMMEND && binding.recommendationHost.isShown && !binding.catalogRetry.isShown) {
+                    recommendation.focusControls()
+                }
+            }
             tab.setOnFocusChangeListener { _, focused -> if (focused) select() }
         }
         rankingTabs.forEach { (target, tab) ->
@@ -291,6 +324,27 @@ class LanternActivity : DesignPointsActivity() {
             }
         }
     }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (::recommendation.isInitialized) recommendation.onTouch()
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (section == Section.RECOMMEND && binding.recommendationHost.isVisible) recommendation.setActive(true)
+    }
+
+    override fun onStop() {
+        recommendation.releasePlayback()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        recommendation.release()
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(SearchActivity.EXTRA_KEYWORD, lastSearchKeyword)
         super.onSaveInstanceState(outState)
@@ -362,6 +416,11 @@ class LanternActivity : DesignPointsActivity() {
     private fun scheduleTabLoad() {
         renderTabSelection()
         tabLoadJob?.cancel()
+        if (section != Section.RECOMMEND) {
+            recommendation.setActive(false)
+            binding.recommendationHost.isVisible = false
+            showRecommendationControls(false)
+        }
         homeViewModel.suspendPageLoading()
         if (activeGrid.isVisible) {
             activeGrid.stopScroll()
@@ -391,6 +450,14 @@ class LanternActivity : DesignPointsActivity() {
         binding.mine.isSelected = section.isLibrary
     }
 
+    private fun showRecommendationControls(visible: Boolean) {
+        val embedded = section == Section.RECOMMEND && binding.recommendationHost.isVisible
+        if (embedded && !visible && binding.homeTabs.hasFocus()) recommendation.focus()
+        binding.homeTabs.isVisible = !embedded || visible
+        if (embedded && visible) binding.homeTabs.setBackgroundResource(R.drawable.player_home_tabs_scrim)
+        else binding.homeTabs.background = null
+    }
+
     private fun load() {
         binding.libraryTabs.isVisible = section.isLibrary
         binding.favorites.isSelected = section == Section.FAVORITES
@@ -399,6 +466,14 @@ class LanternActivity : DesignPointsActivity() {
         binding.catalogEmpty.isVisible = false
         binding.catalogRetry.isVisible = false
         nextAutoLoadMs = 0
+        if (section == Section.RECOMMEND) {
+            binding.recommendationHost.isVisible = true
+            showRecommendationControls(false)
+            recommendation.setActive(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+            homeViewModel.show(section)
+            renderPage(homeViewModel.state.value)
+            return
+        }
         val grid = if (section.usesCatalogGrid) catalogGrids.getOrPut(section, ::createCatalogGrid) else binding.list
         if (grid !== visibleGrid) {
             visibleGrid.stopScroll()
@@ -408,10 +483,6 @@ class LanternActivity : DesignPointsActivity() {
             navigationImagePause.release()
         }
         grid.visibility = View.VISIBLE
-        if (grid === binding.list) {
-            val selectedAdapter = if (section.isLibrary) libraryAdapter else adapter
-            if (grid.adapter !== selectedAdapter) grid.adapter = selectedAdapter
-        }
         grid.requestCardPrewarm()
         grid.requestContentCovers()
         homeViewModel.show(section)
@@ -461,7 +532,7 @@ class LanternActivity : DesignPointsActivity() {
 
     private fun renderPage(page: HomePageState, onLibraryCommitted: (() -> Unit)? = null) {
         if (tabLoadJob != null || page.section != section) return
-        loadingIndicator.setLoading(page.loading && page.cards.isEmpty())
+        loadingIndicator.setLoading(section != Section.RECOMMEND && page.loading && page.cards.isEmpty())
         if (section.isBrowseFeed) {
             val empty = !page.loading && page.cards.isEmpty()
             val retryHadFocus = binding.catalogRetry.hasFocus()
@@ -472,6 +543,9 @@ class LanternActivity : DesignPointsActivity() {
             if (retryHadFocus && !binding.catalogRetry.isVisible) entry.requestFocus()
         }
         when (section) {
+            Section.RECOMMEND -> {
+                recommendation.show(page)
+            }
             Section.HISTORY, Section.FAVORITES -> {
                 binding.libraryEmpty.isVisible = page.cards.isEmpty()
                 binding.libraryEmpty.setText(
@@ -482,7 +556,7 @@ class LanternActivity : DesignPointsActivity() {
             Section.SHORT, Section.COMIC, Section.AI,
             Section.RANKING, Section.RANKING_REAL, Section.RANKING_COMIC, Section.RANKING_AI ->
                 (activeGrid.adapter as HomeRowAdapter).submit(page.cards)
-            else -> adapter.submit(page.cards)
+            Section.SEARCH -> Unit
         }
         val status = when {
             section.isLibrary -> ""
@@ -493,7 +567,7 @@ class LanternActivity : DesignPointsActivity() {
             page.noNewCards && !page.loading && section.isBrowseFeed -> "暂时没有新内容，可重试"
             else -> (tabForSection(section) as android.widget.TextView).text
         }
-        if (binding.status.text != status) binding.status.text = status
+        if (binding.homeStatus.text != status) binding.homeStatus.text = status
     }
 }
 

@@ -57,6 +57,17 @@
         <item name="android:textColor">@color/lantern_nav_text</item>
         <item name="android:textStyle">bold</item>
     </style>
+    <style name="PlayerMenuCell">
+        <item name="android:background">@drawable/player_menu_cell</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/player_menu_cell_text</item>
+        <item name="android:textSize">18pt</item>
+    </style>
     <style name="LanternHomeTab">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">52pt</item>
