@@ -1,6 +1,7 @@
 package com.earthpanda.hongguotv.data
 
 import android.util.LruCache
+import com.earthpanda.hongguotv.model.RankingBoard
 import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.SeriesType
@@ -50,14 +51,15 @@ internal class HongGuoHomeCatalog(
     suspend fun series(type: SeriesType, cursor: Long = 0): SeriesPage =
         categoryPage(type, requestPage(cursor))
 
-    suspend fun ranking(cursor: Long = 0): SeriesPage {
+    suspend fun ranking(cursor: Long = 0, board: RankingBoard = RankingBoard.HOT): SeriesPage {
         val page = requestPage(cursor)
-        val data = loadPage("rank/hot-drama", page)
-        val content = data["rank_hot-drama/page"].objectValue()?.get("content").objectValue()
+        val data = loadPage("rank/${board.path}", page)
+        val content = data["rank_${board.path}/page"].objectValue()?.get("content").objectValue()
             ?: throw IOException("红果榜单暂不可用")
         return readPage(content, "rankList", page) { row ->
             val rank = row.int("rank")?.takeIf { it > 0 } ?: return@readPage null
             summary(row.text("seriesId"), row.text("title"), row.text("cover"), row.int("episodeCount"), rank)
+                ?.copy(heat = row.text("heatText").trim().takeIf(String::isNotEmpty))
         }
     }
 

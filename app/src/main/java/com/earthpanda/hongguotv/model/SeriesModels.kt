@@ -4,6 +4,13 @@ import kotlinx.serialization.Serializable
 
 enum class SeriesType { SHORT, COMIC, AI }
 
+enum class RankingBoard(internal val path: String, internal val type: SeriesType? = null) {
+    HOT("hot-drama"),
+    REAL("hot-real-drama", SeriesType.SHORT),
+    COMIC("hot-comic-drama", SeriesType.COMIC),
+    AI("hot-ai-drama", SeriesType.AI),
+}
+
 @Serializable
 data class SeriesSummary(
     val id: String,
@@ -11,6 +18,7 @@ data class SeriesSummary(
     val coverUrl: String?,
     val episodeCount: Int,
     val rank: Int? = null,
+    val heat: String? = null,
 )
 
 data class SeriesPage(

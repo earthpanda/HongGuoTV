@@ -4,8 +4,8 @@ import com.earthpanda.hongguotv.VIDEO_GRID_COLUMNS
 
 internal const val INITIAL_FEED_PAGES = 3
 
-internal fun isNearFeedEnd(itemCount: Int, lastSeenIndex: Int): Boolean =
-    lastSeenIndex >= 0 && lastSeenIndex >= itemCount - VIDEO_GRID_COLUMNS * 2
+internal fun isNearFeedEnd(itemCount: Int, lastSeenIndex: Int, columns: Int = VIDEO_GRID_COLUMNS): Boolean =
+    lastSeenIndex >= 0 && lastSeenIndex >= itemCount - columns * 2
 
 /** Preserve the order already shown to the user while dropping repeated content IDs. */
 internal fun <T> appendUniqueFeedItems(existing: List<T>, batch: List<T>, id: (T) -> String): List<T> {

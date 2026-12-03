@@ -3,6 +3,7 @@ package com.earthpanda.hongguotv.data
 import com.earthpanda.hongguotv.contract.ContentGateway
 import com.earthpanda.hongguotv.model.HistorySeries
 import com.earthpanda.hongguotv.model.SearchPage
+import com.earthpanda.hongguotv.model.RankingBoard
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesEpisode
 import com.earthpanda.hongguotv.model.SeriesPage
@@ -29,7 +30,7 @@ internal class HongGuoContentGateway(
 
     override suspend fun series(type: SeriesType, cursor: Long) = remember(catalog.series(type, cursor))
 
-    override suspend fun ranking(cursor: Long) = remember(catalog.ranking(cursor))
+    override suspend fun ranking(cursor: Long, board: RankingBoard) = remember(catalog.ranking(cursor, board))
 
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String): SearchPage {
         val term = keyword.trim()

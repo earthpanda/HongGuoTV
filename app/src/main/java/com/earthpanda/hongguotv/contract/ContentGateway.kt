@@ -7,6 +7,7 @@ import com.earthpanda.hongguotv.model.LivePlayback
 import com.earthpanda.hongguotv.model.LiveRoom
 import com.earthpanda.hongguotv.model.PlaybackProgress
 import com.earthpanda.hongguotv.model.SearchPage
+import com.earthpanda.hongguotv.model.RankingBoard
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.SeriesType
@@ -18,7 +19,7 @@ import com.earthpanda.hongguotv.model.VideoPage
 interface ContentGateway {
     suspend fun recommendations(page: Int): SeriesPage
     suspend fun series(type: SeriesType, cursor: Long = 0): SeriesPage
-    suspend fun ranking(cursor: Long = 0): SeriesPage
+    suspend fun ranking(cursor: Long = 0, board: RankingBoard = RankingBoard.HOT): SeriesPage
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage
     suspend fun seriesDetail(seriesId: String): SeriesDetail
     suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>

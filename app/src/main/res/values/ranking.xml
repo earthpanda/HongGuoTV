@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ranking_board_hot">总热播榜</string>
+    <string name="ranking_board_real">真人剧榜</string>
+    <string name="ranking_board_comic">漫剧榜</string>
+    <string name="ranking_board_ai">AI剧榜</string>
+
+    <color name="ranking_heat_text">#FFFFD48D</color>
+
+    <style name="RankingBoardTab" parent="LanternAccountTab">
+        <item name="android:layout_height">46pt</item>
+        <item name="android:paddingHorizontal">20pt</item>
+        <item name="android:textSize">21pt</item>
+        <item name="android:defaultFocusHighlightEnabled">false</item>
+        <item name="android:singleLine">true</item>
+    </style>
+</resources>

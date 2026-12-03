@@ -7,6 +7,7 @@ import com.earthpanda.hongguotv.data.LocalLibrary
 import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.data.nextPageOffset
+import com.earthpanda.hongguotv.model.RankingBoard
 import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.SeriesType
 import com.earthpanda.hongguotv.contract.FeedRequestTimeoutException
@@ -22,13 +23,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal enum class HomeSection(val type: SeriesType? = null) {
-    RECOMMEND, SHORT(SeriesType.SHORT), COMIC(SeriesType.COMIC), AI(SeriesType.AI), RANKING, SEARCH, FAVORITES, HISTORY;
+internal enum class HomeSection(val type: SeriesType? = null, val board: RankingBoard? = null) {
+    RECOMMEND, SHORT(SeriesType.SHORT), COMIC(SeriesType.COMIC), AI(SeriesType.AI),
+    RANKING(board = RankingBoard.HOT), RANKING_REAL(board = RankingBoard.REAL),
+    RANKING_COMIC(board = RankingBoard.COMIC), RANKING_AI(board = RankingBoard.AI),
+    SEARCH, FAVORITES, HISTORY;
 
     val isBrowseFeed get() = this == RECOMMEND || usesCatalogGrid
-    val usesCatalogGrid get() = type != null || this == RANKING
+    val usesCatalogGrid get() = type != null || isRanking
 
     val isLibrary get() = this == FAVORITES || this == HISTORY
+    val isRanking get() = board != null
+    val columns get() = if (isRanking) RANKING_GRID_COLUMNS else VIDEO_GRID_COLUMNS
 }
 
 internal data class HomePageState(
@@ -130,7 +136,9 @@ internal class HomeViewModel(
 
     fun requestMore(lastSeenIndex: Int) {
         val active = page ?: return
-        if (active.state.hasMore && !active.state.loading && isNearFeedEnd(active.state.cards.size, lastSeenIndex)) {
+        if (active.state.hasMore && !active.state.loading &&
+            isNearFeedEnd(active.state.cards.size, lastSeenIndex, active.section.columns)
+        ) {
             load(active)
         }
     }
@@ -191,7 +199,8 @@ internal class HomeViewModel(
         }
         HomeSection.SHORT, HomeSection.COMIC, HomeSection.AI ->
             catalogResult(api.series(requireNotNull(page.section.type), page.cursor), page.cursor)
-        HomeSection.RANKING -> catalogResult(api.ranking(page.cursor), page.cursor)
+        HomeSection.RANKING, HomeSection.RANKING_REAL, HomeSection.RANKING_COMIC, HomeSection.RANKING_AI ->
+            catalogResult(api.ranking(page.cursor, requireNotNull(page.section.board)), page.cursor)
         HomeSection.SEARCH -> {
             val response = api.search(page.keyword, page.cursor, page.searchId, page.searchBacktrace)
             if (response.verificationRequired) throw SearchVerificationRequired()

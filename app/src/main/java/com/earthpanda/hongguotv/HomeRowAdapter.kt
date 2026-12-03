@@ -14,15 +14,25 @@ import androidx.recyclerview.widget.AsyncListDiffer
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 
-/** A RecyclerView item is a row; its five cards remain independently focusable. */
+internal const val RANKING_GRID_COLUMNS = 7
+internal const val RANKING_CARD_WIDTH_PT = 232f
+internal const val RANKING_CARD_GAP_PT = 26f
+
+private const val RANKING_POSTER_HEIGHT_PT = 348f
+private const val RANKING_ROW_HEIGHT_PT = 382f
+private const val VIDEO_ROW_HEIGHT_PT = 236f
+
+/** A RecyclerView item is a row of independently focusable cards. */
 internal class HomeRowAdapter(
     private val onClick: (Int) -> Unit,
     private val onLongClick: ((Int) -> Boolean)? = null,
+    private val ranking: Boolean = false,
 ) : RecyclerView.Adapter<HomeRowAdapter.Holder>() {
     private companion object {
         val titleTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         val focusedState = intArrayOf(android.R.attr.state_focused)
     }
+    private val columns = if (ranking) RANKING_GRID_COLUMNS else VIDEO_GRID_COLUMNS
     private data class Row(val index: Int, val cards: List<CardItem>)
 
     private val differ = AsyncListDiffer(this, object : DiffUtil.ItemCallback<Row>() {
@@ -35,7 +45,7 @@ internal class HomeRowAdapter(
     fun submit(items: List<CardItem>, onCommitted: (() -> Unit)? = null) {
         if (latest == items && onCommitted == null) return
         latest = items.toList()
-        val rows = latest.chunked(VIDEO_GRID_COLUMNS).mapIndexed { index, cards -> Row(index, cards) }
+        val rows = latest.chunked(columns).mapIndexed { index, cards -> Row(index, cards) }
         if (onCommitted != null && differ.currentList == rows) {
             differ.submitList(rows)
             onCommitted()
@@ -52,6 +62,7 @@ internal class HomeRowAdapter(
         private val focusRing: Drawable?,
         private val normalTitleColor: Int,
         private val focusedTitleColor: Int,
+        private val ranking: Boolean,
     ) {
         private var boundItem: CardItem? = null
         private var detailsPending = false
@@ -62,6 +73,10 @@ internal class HomeRowAdapter(
                 showsFocus = focused
                 tile.foreground = if (focused) focusRing else null
                 title.setTextColor(if (focused) focusedTitleColor else normalTitleColor)
+                if (ranking) {
+                    title.ellipsize = if (focused) TextUtils.TruncateAt.MARQUEE else TextUtils.TruncateAt.END
+                    title.isSelected = focused
+                }
             }
             applyCardFocus(tile, focused, animate)
         }
@@ -85,7 +100,19 @@ internal class HomeRowAdapter(
             val item = boundItem ?: return false
             if (!detailsPending) return false
             detailsPending = false
-            val label = item.watching?.let { entry ->
+            val label = if (ranking) item.series?.heat else regularLabel(item)
+            tile.setDurationText(label)
+            root.contentDescription = listOfNotNull(
+                item.title.takeIf { it.isNotBlank() },
+                item.author.takeIf { it.isNotBlank() },
+                label,
+            ).joinToString("，")
+            cover.load()
+            return true
+        }
+
+        private fun regularLabel(item: CardItem): String? =
+            item.watching?.let { entry ->
                 val progress = entry.progress
                 when {
                     progress.durationMs > 0 && progress.positionMs >= progress.durationMs ->
@@ -103,15 +130,6 @@ internal class HomeRowAdapter(
             } ?: item.series?.episodeCount?.takeIf { it > 0 }?.let {
                 root.context.getString(R.string.series_episode_count, it)
             } ?: item.video?.durationMs?.takeIf { it > 0 }?.let(::formatVideoDuration)
-            tile.setDurationText(label)
-            root.contentDescription = listOfNotNull(
-                item.title.takeIf { it.isNotBlank() },
-                item.author.takeIf { it.isNotBlank() },
-                label,
-            ).joinToString("，")
-            cover.load()
-            return true
-        }
 
         fun recycle() {
             cover.clear()
@@ -138,13 +156,13 @@ internal class HomeRowAdapter(
     // Create one card per idle step so that preparing a row fits between frames.
     fun prewarmStep(parent: RecyclerView) {
         if (parent.adapter !== this) return
-        precreatedCards.addLast(createCard(parent))
-        if (precreatedCards.size == VIDEO_GRID_COLUMNS) {
+        precreatedCards.addLast(createCard(parent, ranking))
+        if (precreatedCards.size == columns) {
             parent.recycledViewPool.putRecycledView(createViewHolder(parent, 0))
         }
     }
 
-    private fun createCard(parent: ViewGroup): Card {
+    private fun createCard(parent: ViewGroup, ranking: Boolean): Card {
         val context = parent.context
         val resources = parent.resources
         val match = ViewGroup.LayoutParams.MATCH_PARENT
@@ -168,49 +186,60 @@ internal class HomeRowAdapter(
         val duration = TextView(context, null, 0, R.style.LanternCardDuration).apply {
             id = R.id.duration
             visibility = View.GONE
+            if (ranking) {
+                setBackgroundResource(R.drawable.ranking_heat_background)
+                setTextColor(context.getColor(R.color.ranking_heat_text))
+                setTextSize(TypedValue.COMPLEX_UNIT_PT, 17f)
+                setPadding(resources.designPoints(10f), 0, resources.designPoints(10f), 0)
+                gravity = Gravity.CENTER
+            }
         }
         tile.addView(duration, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            resources.designPoints(26f),
-            Gravity.BOTTOM or Gravity.END,
+            resources.designPoints(if (ranking) 32f else 26f),
+            (if (ranking) Gravity.TOP else Gravity.BOTTOM) or Gravity.END,
         ).apply {
             marginEnd = resources.designPoints(8f)
-            bottomMargin = marginEnd
+            if (ranking) topMargin = marginEnd else bottomMargin = marginEnd
         })
-        root.addView(tile, FrameLayout.LayoutParams(match, resources.designPoints(188.1f)))
+        val posterHeight = if (ranking) RANKING_POSTER_HEIGHT_PT else 188.1f
+        root.addView(tile, FrameLayout.LayoutParams(match, resources.designPoints(posterHeight)))
 
         val titleColors = context.getColorStateList(R.color.lantern_card_title)
         val title = TextView(context).apply {
             id = R.id.title
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
+            if (ranking) marqueeRepeatLimit = -1
             typeface = titleTypeface
             setTextColor(titleColors.defaultColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_PT, 21f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PT, if (ranking) 20f else 21f)
         }
         root.addView(title, FrameLayout.LayoutParams(match, resources.designPoints(28f)).apply {
-            topMargin = resources.designPoints(200.1f)
+            topMargin = resources.designPoints(posterHeight + if (ranking) 5f else 12f)
         })
         return Card(
             root, tile, title, CardCoverState(cover),
             context.getDrawable(R.drawable.lantern_video_card_border),
             titleColors.defaultColor, titleColors.getColorForState(focusedState, titleColors.defaultColor),
+            ranking,
         ).also { configureCardFocus(root, tile, it::setFocusVisual) }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val resources = parent.resources
-        val width = resources.designPoints(334.4f)
-        val gap = resources.designPoints(28f)
+        val width = resources.designPoints(if (ranking) RANKING_CARD_WIDTH_PT else 334.4f)
+        val gap = resources.designPoints(if (ranking) RANKING_CARD_GAP_PT else 28f)
+        val height = resources.designPoints(if (ranking) RANKING_ROW_HEIGHT_PT else VIDEO_ROW_HEIGHT_PT)
         val row = FrameLayout(parent.context).apply {
-            layoutParams = RecyclerView.LayoutParams(width * VIDEO_GRID_COLUMNS + gap * (VIDEO_GRID_COLUMNS - 1), resources.designPoints(236f))
+            layoutParams = RecyclerView.LayoutParams(width * columns + gap * (columns - 1), height)
             clipChildren = false
             clipToPadding = false
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
-        val cards = (0 until VIDEO_GRID_COLUMNS).map { column ->
-            val card = if (precreatedCards.isEmpty()) createCard(parent) else precreatedCards.removeFirst()
-            val params = FrameLayout.LayoutParams(width, resources.designPoints(236f)).apply {
+        val cards = (0 until columns).map { column ->
+            val card = if (precreatedCards.isEmpty()) createCard(parent, ranking) else precreatedCards.removeFirst()
+            val params = FrameLayout.LayoutParams(width, height).apply {
                 marginStart = column * (width + gap)
             }
             row.addView(card.root, params)
@@ -231,7 +260,7 @@ internal class HomeRowAdapter(
     private fun currentIndex(holder: Holder, column: Int): Int? {
         val rowIndex = holder.bindingAdapterPosition
         if (rowIndex == RecyclerView.NO_POSITION) return null
-        val index = rowIndex * VIDEO_GRID_COLUMNS + column
+        val index = rowIndex * columns + column
         val shown = differ.currentList.getOrNull(rowIndex)?.cards?.getOrNull(column)
         val current = latest.getOrNull(index)
         return index.takeIf {

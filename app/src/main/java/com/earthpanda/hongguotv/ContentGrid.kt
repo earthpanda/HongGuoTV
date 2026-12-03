@@ -6,16 +6,17 @@ import androidx.recyclerview.widget.RecyclerView
 import android.view.View
 import android.view.KeyEvent
 
-/** Five fixed design-point columns between 68pt page margins, with 28pt gaps. */
-internal fun VerticalGridView.configureContentGrid(rows: Boolean = false) {
-    val gap = resources.designPoints(28f)
+/** Use one layout-manager slot per row when the adapter groups the cards. */
+internal fun VerticalGridView.configureContentGrid(rows: Boolean = false, ranking: Boolean = false) {
+    val gap = resources.designPoints(if (ranking) RANKING_CARD_GAP_PT else 28f)
     setNumColumns(if (rows) 1 else VIDEO_GRID_COLUMNS)
-    val cardWidth = resources.designPoints(334.4f)
-    setColumnWidth(if (rows) cardWidth * VIDEO_GRID_COLUMNS + gap * (VIDEO_GRID_COLUMNS - 1) else cardWidth)
+    val columns = if (ranking) RANKING_GRID_COLUMNS else VIDEO_GRID_COLUMNS
+    val cardWidth = resources.designPoints(if (ranking) RANKING_CARD_WIDTH_PT else 334.4f)
+    setColumnWidth(if (rows) cardWidth * columns + gap * (columns - 1) else cardWidth)
     setHorizontalSpacing(gap)
     setVerticalSpacing(gap)
     val edge = resources.getDimensionPixelSize(R.dimen.lantern_content_grid_inset)
-    setPadding(edge, resources.designPoints(12f), edge, resources.designPoints(12f))
+    setPadding(edge, resources.designPoints(if (ranking) 20f else 12f), edge, resources.designPoints(12f))
     clipChildren = false
     clipToPadding = false
     itemAnimator = null

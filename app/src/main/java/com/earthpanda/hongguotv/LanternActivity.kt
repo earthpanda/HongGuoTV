@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.AsyncListDiffer
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.earthpanda.hongguotv.data.ContinueWatchingEntry
+import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.databinding.ActivityLanternBinding
 import com.earthpanda.hongguotv.databinding.ItemVideoCardBinding
 import com.earthpanda.hongguotv.databinding.ItemAccountVideoBinding
@@ -65,6 +66,7 @@ class LanternActivity : DesignPointsActivity() {
     }
     private var section = Section.RECOMMEND
     private var librarySection = Section.HISTORY
+    private var rankingSection = Section.RANKING
     private var tabLoadJob: Job? = null
     private var nextAutoLoadMs = 0L
     private val adapter = HomeRowAdapter(::playCard)
@@ -76,6 +78,14 @@ class LanternActivity : DesignPointsActivity() {
     private val navigationImagePause by lazy { NavigationImagePause(this) }
     private val listEntryAnchors = mutableMapOf<Section, View>()
     private val browsePositions = mutableMapOf<Section, Int>()
+    private val rankingTabs by lazy {
+        mapOf(
+            Section.RANKING to binding.rankingBoards.rankingHot,
+            Section.RANKING_REAL to binding.rankingBoards.rankingReal,
+            Section.RANKING_COMIC to binding.rankingBoards.rankingComic,
+            Section.RANKING_AI to binding.rankingBoards.rankingAi,
+        )
+    }
     private var lastSearchKeyword = ""
     private val searchEnabled get() = resources.getBoolean(R.bool.lantern_search_enabled)
     private val searchLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -95,6 +105,7 @@ class LanternActivity : DesignPointsActivity() {
     private val activeGrid get() = visibleGrid
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::binding.isInitialized) {
+            if (section.isRanking && event.action == KeyEvent.ACTION_DOWN && moveThroughRankingTabs(event)) return true
             if (tabLoadJob != null &&
                 (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
             ) {
@@ -140,7 +151,27 @@ class LanternActivity : DesignPointsActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun moveThroughRankingTabs(event: KeyEvent): Boolean {
+        val board = rankingTabs.getValue(section)
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && binding.rankingBoards.rankingAi.hasFocus()) return true
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && board.hasFocus()) {
+            return event.repeatCount > 0 || binding.ranking.requestFocus()
+        }
+        if (event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return false
+        if (binding.ranking.hasFocus()) return event.repeatCount > 0 || board.requestFocus()
+        if (!board.hasFocus()) return false
+        if (event.repeatCount == 0 && tabLoadJob == null) {
+            if (binding.catalogRetry.isShown && binding.catalogRetry.requestFocus()) return true
+            val page = homeViewModel.state.value
+            if (page.section == section && page.cards.isNotEmpty()) {
+                focusCard(section, (browsePositions[section] ?: 0).coerceAtMost(page.cards.lastIndex))
+            }
+        }
+        return true
+    }
+
     private fun returnFocusAboveList(): Boolean {
+        if (section.isRanking) return rankingTabs.getValue(section).requestFocus()
         if (section.isLibrary) return tabForSection(section).requestFocus()
         val anchor = listEntryAnchors[section]
         if (anchor != null && anchor.isShown && anchor.requestFocus()) return true
@@ -157,9 +188,9 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     private fun focusCard(target: Section, index: Int) {
-        activeGrid.setSelectedPosition(index / VIDEO_GRID_COLUMNS, ViewHolderTask { holder ->
+        activeGrid.setSelectedPosition(index / target.columns, ViewHolderTask { holder ->
             if (section == target) {
-                (holder as? HomeRowAdapter.Holder)?.cards?.getOrNull(index % VIDEO_GRID_COLUMNS)?.root?.requestFocus()
+                (holder as? HomeRowAdapter.Holder)?.cards?.getOrNull(index % target.columns)?.root?.requestFocus()
             }
         })
     }
@@ -170,7 +201,7 @@ class LanternActivity : DesignPointsActivity() {
             Section.SHORT -> binding.realDrama
             Section.COMIC -> binding.comicDrama
             Section.AI -> binding.aiDrama
-            Section.RANKING -> binding.ranking
+            Section.RANKING, Section.RANKING_REAL, Section.RANKING_COMIC, Section.RANKING_AI -> binding.ranking
             Section.SEARCH -> binding.search
             Section.FAVORITES -> binding.favorites
             Section.HISTORY -> binding.history
@@ -213,7 +244,7 @@ class LanternActivity : DesignPointsActivity() {
         visibleGrid = binding.list
         binding.list.configureHomeGrid()
         binding.list.adapter = adapter
-        val browseTabs = Section.entries.filter { it.isBrowseFeed }
+        val browseTabs = Section.entries.filter { it.isBrowseFeed && (!it.isRanking || it == Section.RANKING) }
         val entryControls = browseTabs.map(::tabForSection).toSet() + binding.search
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             if (newFocus != null && activeGrid.findFocus() === newFocus) {
@@ -223,7 +254,7 @@ class LanternActivity : DesignPointsActivity() {
                     val row = holder?.bindingAdapterPosition ?: RecyclerView.NO_POSITION
                     val column = holder?.cards?.indexOfFirst { it.root === newFocus } ?: -1
                     if (row != RecyclerView.NO_POSITION && column >= 0) {
-                        browsePositions[section] = row * VIDEO_GRID_COLUMNS + column
+                        browsePositions[section] = row * section.columns + column
                     }
                 }
             }
@@ -231,6 +262,12 @@ class LanternActivity : DesignPointsActivity() {
         binding.list.requestCardPrewarm()
         browseTabs.forEach { target ->
             val tab = tabForSection(target)
+            val select = { selectFeed(if (target.isRanking) rankingSection else target) }
+            tab.setOnClickListener { select() }
+            tab.setOnFocusChangeListener { _, focused -> if (focused) select() }
+        }
+        rankingTabs.forEach { (target, tab) ->
+            tab.nextFocusUpId = binding.ranking.id
             tab.setOnClickListener { selectFeed(target) }
             tab.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(target) }
         }
@@ -265,7 +302,7 @@ class LanternActivity : DesignPointsActivity() {
             "series", "short" -> binding.realDrama.requestFocus()
             "comic" -> binding.comicDrama.requestFocus()
             "ai" -> binding.aiDrama.requestFocus()
-            "ranking" -> binding.ranking.requestFocus()
+            "ranking" -> { selectFeed(rankingSection); binding.ranking.requestFocus() }
             "search" -> showSearch()
             "mine" -> { selectLibrary(); binding.mine.requestFocus() }
             "recommend" -> { selectFeed(Section.RECOMMEND); binding.recommend.requestFocus() }
@@ -297,6 +334,7 @@ class LanternActivity : DesignPointsActivity() {
             if (tabLoadJob == null) homeViewModel.retryEmptyFeed()
             return
         }
+        if (target.isRanking) rankingSection = target
         section = target
         scheduleTabLoad()
     }
@@ -345,8 +383,11 @@ class LanternActivity : DesignPointsActivity() {
 
     private fun renderTabSelection() {
         Section.entries.filter { it.isBrowseFeed }.forEach { target ->
-            tabForSection(target).isSelected = section == target
+            if (!target.isRanking) tabForSection(target).isSelected = section == target
         }
+        binding.ranking.isSelected = section.isRanking
+        binding.rankingBoards.root.isVisible = section.isRanking
+        rankingTabs.forEach { (target, tab) -> tab.isSelected = section == target }
         binding.mine.isSelected = section.isLibrary
     }
 
@@ -380,14 +421,14 @@ class LanternActivity : DesignPointsActivity() {
     private fun createCatalogGrid(): VerticalGridView {
         val grid = layoutInflater.inflate(R.layout.view_catalog_grid, binding.homeGridHost, false) as VerticalGridView
         grid.id = View.generateViewId()
-        grid.configureHomeGrid()
-        grid.adapter = HomeRowAdapter(::playCard)
+        grid.configureHomeGrid(ranking = section.isRanking)
+        grid.adapter = HomeRowAdapter(::playCard, ranking = section.isRanking)
         binding.homeGridHost.addView(grid, 1)
         return grid
     }
 
-    private fun VerticalGridView.configureHomeGrid() {
-        configureContentGrid(rows = true)
+    private fun VerticalGridView.configureHomeGrid(ranking: Boolean = false) {
+        configureContentGrid(rows = true, ranking = ranking)
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (recyclerView === activeGrid && newState == RecyclerView.SCROLL_STATE_IDLE) {
@@ -409,8 +450,9 @@ class LanternActivity : DesignPointsActivity() {
         if (tabLoadJob != null) return
         val page = homeViewModel.state.value
         if (page.section != section || page.loading || !page.hasMore || page.cards.isEmpty() || lastRow < 0) return
-        val lastCard = ((lastRow + 1) * VIDEO_GRID_COLUMNS - 1).coerceAtMost(page.cards.lastIndex)
-        if (lastCard < page.cards.size - VIDEO_GRID_COLUMNS * 2) return
+        val columns = section.columns
+        val lastCard = ((lastRow + 1) * columns - 1).coerceAtMost(page.cards.lastIndex)
+        if (!isNearFeedEnd(page.cards.size, lastCard, columns)) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now < nextAutoLoadMs) return
         nextAutoLoadMs = now + 1500
@@ -425,8 +467,9 @@ class LanternActivity : DesignPointsActivity() {
             val retryHadFocus = binding.catalogRetry.hasFocus()
             binding.catalogEmpty.isVisible = empty && page.error == null
             binding.catalogRetry.isVisible = empty && page.error != null
-            binding.catalogRetry.nextFocusUpId = tabForSection(section).id
-            if (retryHadFocus && !binding.catalogRetry.isVisible) tabForSection(section).requestFocus()
+            val entry = rankingTabs[section] ?: tabForSection(section)
+            binding.catalogRetry.nextFocusUpId = entry.id
+            if (retryHadFocus && !binding.catalogRetry.isVisible) entry.requestFocus()
         }
         when (section) {
             Section.HISTORY, Section.FAVORITES -> {
@@ -436,7 +479,8 @@ class LanternActivity : DesignPointsActivity() {
                 )
                 libraryAdapter.submit(page.cards, onLibraryCommitted)
             }
-            Section.SHORT, Section.COMIC, Section.AI, Section.RANKING ->
+            Section.SHORT, Section.COMIC, Section.AI,
+            Section.RANKING, Section.RANKING_REAL, Section.RANKING_COMIC, Section.RANKING_AI ->
                 (activeGrid.adapter as HomeRowAdapter).submit(page.cards)
             else -> adapter.submit(page.cards)
         }

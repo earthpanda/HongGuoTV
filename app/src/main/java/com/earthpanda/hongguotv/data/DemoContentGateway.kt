@@ -7,6 +7,7 @@ import com.earthpanda.hongguotv.model.DanmakuMessage
 import com.earthpanda.hongguotv.model.HistorySeries
 import com.earthpanda.hongguotv.model.LiveRoom
 import com.earthpanda.hongguotv.model.SearchPage
+import com.earthpanda.hongguotv.model.RankingBoard
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesEpisode
 import com.earthpanda.hongguotv.model.SeriesPage
@@ -72,7 +73,6 @@ internal class DemoContentGateway(
         shelves.values.mapNotNull { it.getOrNull(index) }
     }.distinctBy(SeriesSummary::id)
     private val ranked = listOf(summaries[1], summaries[0], summaries[4], summaries[2], summaries[3])
-        .mapIndexed { index, summary -> summary.copy(rank = index + 1) }
     private val bySeriesId = catalog.associateBy { it.summary.id }
     private val episodes = catalog.flatMap { detail -> detail.episodes.map(SeriesEpisode::video) }
     private val episodeSeries = buildMap {
@@ -90,7 +90,10 @@ internal class DemoContentGateway(
 
     override suspend fun series(type: SeriesType, cursor: Long) = shelves.getValue(type).seriesPage(cursor)
 
-    override suspend fun ranking(cursor: Long) = ranked.seriesPage(cursor)
+    override suspend fun ranking(cursor: Long, board: RankingBoard) =
+        (board.type?.let { shelves.getValue(it) } ?: ranked)
+            .mapIndexed { index, summary -> summary.copy(rank = index + 1) }
+            .seriesPage(cursor)
 
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String): SearchPage {
         val results = summaries.filter { it.title.contains(keyword.trim(), ignoreCase = true) }.seriesPage(cursor)

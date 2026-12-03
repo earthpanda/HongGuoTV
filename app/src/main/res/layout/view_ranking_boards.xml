@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="58pt"
+    android:layout_marginBottom="4pt"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/ranking_hot"
+        style="@style/RankingBoardTab"
+        android:text="@string/ranking_board_hot" />
+
+    <TextView
+        android:id="@+id/ranking_real"
+        style="@style/RankingBoardTab"
+        android:text="@string/ranking_board_real" />
+
+    <TextView
+        android:id="@+id/ranking_comic"
+        style="@style/RankingBoardTab"
+        android:text="@string/ranking_board_comic" />
+
+    <TextView
+        android:id="@+id/ranking_ai"
+        style="@style/RankingBoardTab"
+        android:text="@string/ranking_board_ai" />
+</LinearLayout>

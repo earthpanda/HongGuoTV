@@ -15,6 +15,7 @@
             <TextView android:id="@+id/search" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_search" />
         </LinearLayout>
     </FrameLayout>
+    <include android:id="@+id/ranking_boards" layout="@layout/view_ranking_boards" />
     <LinearLayout android:id="@+id/library_tabs" android:layout_width="match_parent" android:layout_height="66pt"
         android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone">
         <TextView android:id="@+id/history" style="@style/LanternAccountTab" android:text="@string/library_history" />
