@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView
 /** A RecyclerView item is a row; its five cards remain independently focusable. */
 internal class HomeRowAdapter(
     private val onClick: (Int) -> Unit,
+    private val onLongClick: ((Int) -> Boolean)? = null,
 ) : RecyclerView.Adapter<HomeRowAdapter.Holder>() {
     private companion object {
         val titleTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -97,6 +98,8 @@ internal class HomeRowAdapter(
                     )
                     else -> root.context.getString(R.string.series_episode_label, entry.episodeNumber)
                 }
+            } ?: item.series?.rank?.let {
+                root.context.getString(R.string.home_rank_label, it)
             } ?: item.series?.episodeCount?.takeIf { it > 0 }?.let {
                 root.context.getString(R.string.series_episode_count, it)
             } ?: item.video?.durationMs?.takeIf { it > 0 }?.let(::formatVideoDuration)
@@ -216,16 +219,25 @@ internal class HomeRowAdapter(
         val holder = Holder(row, cards)
         cards.forEachIndexed { column, card ->
             card.root.setOnClickListener {
-                val rowIndex = holder.bindingAdapterPosition
-                if (rowIndex == RecyclerView.NO_POSITION) return@setOnClickListener
-                val index = rowIndex * VIDEO_GRID_COLUMNS + column
-                val shown = differ.currentList.getOrNull(rowIndex)?.cards?.getOrNull(column)
-                val current = latest.getOrNull(index)
-                if (shown != null && current != null && shown.id == current.id &&
-                    (shown.liveRoom != null) == (current.liveRoom != null)) onClick(index)
+                currentIndex(holder, column)?.let(onClick)
+            }
+            onLongClick?.let { action ->
+                card.root.setOnLongClickListener { currentIndex(holder, column)?.let(action) == true }
             }
         }
         return holder
+    }
+
+    private fun currentIndex(holder: Holder, column: Int): Int? {
+        val rowIndex = holder.bindingAdapterPosition
+        if (rowIndex == RecyclerView.NO_POSITION) return null
+        val index = rowIndex * VIDEO_GRID_COLUMNS + column
+        val shown = differ.currentList.getOrNull(rowIndex)?.cards?.getOrNull(column)
+        val current = latest.getOrNull(index)
+        return index.takeIf {
+            shown != null && current != null && shown.id == current.id &&
+                (shown.liveRoom != null) == (current.liveRoom != null)
+        }
     }
 
     override fun getItemCount() = differ.currentList.size

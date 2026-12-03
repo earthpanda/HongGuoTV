@@ -1,9 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">红果 TV</string>
+    <string name="app_name">红果TV</string>
+    <string name="home_recommend">推荐</string>
+    <string name="home_real_drama">真人剧</string>
+    <string name="home_comic_drama">漫剧</string>
+    <string name="home_ai_drama">AI剧</string>
+    <string name="home_ranking">榜单</string>
+    <string name="home_mine">我的</string>
+    <string name="home_search">搜索</string>
+    <string name="home_rank_label">第 %1$d 名</string>
+    <string name="home_catalog_empty">暂无剧集</string>
+    <string name="search_catalog_scope">搜索范围为已加载的剧单</string>
     <string name="series_episode_count">共 %1$d 集</string>
     <string name="series_episode_label">第 %1$d 集</string>
-    <string name="series_episode_unavailable">第 %1$d 集 · 待上线</string>
+    <string name="series_episode_unavailable">第 %1$d 集 · 暂不可播</string>
     <string name="series_episode_current">第 %1$d 集 · 上次播放</string>
     <string name="series_episode_watched">第 %1$d 集 · 已观看</string>
     <string name="series_group_label">第 %1$d–%2$d 集</string>

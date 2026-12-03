@@ -8,6 +8,8 @@ import com.earthpanda.hongguotv.data.LocalLibrary
 import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.data.nextPageOffset
+import com.earthpanda.hongguotv.model.SeriesPage
+import com.earthpanda.hongguotv.model.SeriesType
 import com.earthpanda.hongguotv.contract.FeedRequestTimeoutException
 import java.util.logging.Logger
 import kotlinx.coroutines.CancellationException
@@ -24,10 +26,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal enum class HomeSection {
-    RECOMMEND, SEARCH, SERIES, FAVORITES, HISTORY;
+internal enum class HomeSection(val type: SeriesType? = null) {
+    RECOMMEND, SHORT(SeriesType.SHORT), COMIC(SeriesType.COMIC), AI(SeriesType.AI), RANKING, SEARCH, FAVORITES, HISTORY;
 
-    val isBrowseFeed get() = this == RECOMMEND || this == SERIES
+    val isBrowseFeed get() = this == RECOMMEND || usesCatalogGrid
+    val usesCatalogGrid get() = type != null || this == RANKING
 
     val isLibrary get() = this == FAVORITES || this == HISTORY
 }
@@ -99,7 +102,7 @@ internal class HomeViewModel(
             retryEmptyFeed()
             return
         }
-        if (section == HomeSection.SERIES) {
+        if (section == HomeSection.SHORT) {
             seriesPrefetch?.let { prefetched ->
                 val loadedAt = prefetched.firstPageLoadedAtNs
                 val expired = loadedAt != null && System.nanoTime() - loadedAt >= SERIES_PREFETCH_MAX_AGE_NS
@@ -132,9 +135,9 @@ internal class HomeViewModel(
     }
 
     fun prefetchSeries() {
-        if (cachedFeeds.containsKey(HomeSection.SERIES)) return
-        val series = Page(HomeSection.SERIES, keyword = "")
-        cachedFeeds[HomeSection.SERIES] = series
+        if (cachedFeeds.containsKey(HomeSection.SHORT)) return
+        val series = Page(HomeSection.SHORT, keyword = "")
+        cachedFeeds[HomeSection.SHORT] = series
         seriesPrefetch = series
         load(series, series.remainingInitialPages, SERIES_PREFETCH_DELAY_MS)
     }
@@ -142,7 +145,7 @@ internal class HomeViewModel(
     private fun discardSeriesPrefetch() {
         val prefetched = seriesPrefetch ?: return
         stopLoading(prefetched)
-        cachedFeeds.remove(HomeSection.SERIES)
+        cachedFeeds.remove(HomeSection.SHORT)
         seriesPrefetch = null
     }
 
@@ -155,7 +158,7 @@ internal class HomeViewModel(
 
     fun retryEmptyFeed() {
         val active = page ?: return
-        if (active.state.cards.isEmpty() && !active.state.loading && active.state.hasMore) {
+        if ((active.state.cards.isEmpty() || active.state.error != null) && !active.state.loading && active.state.hasMore) {
             load(active, active.remainingInitialPages.coerceAtLeast(1))
         }
     }
@@ -257,8 +260,7 @@ internal class HomeViewModel(
         return if (page === active && result.cards.isEmpty()) fetch(active) else result
     }
 
-    private suspend fun fetchSeries(cursor: Long): Result {
-        val response = api.series(cursor)
+    private fun catalogResult(response: SeriesPage, cursor: Long): Result {
         val next = nextPageOffset(cursor, response.cursor, response.hasMore, response.series.size)
         val cards = response.series.map(::cardForSeries)
         return Result(cards, hasMore = next != null, cursor = next ?: cursor)
@@ -269,7 +271,9 @@ internal class HomeViewModel(
             val response = api.recommendations(page.recommendationPage)
             Result(response.series.map(::cardForSeries), hasMore = response.hasMore)
         }
-        HomeSection.SERIES -> fetchSeries(page.cursor)
+        HomeSection.SHORT, HomeSection.COMIC, HomeSection.AI ->
+            catalogResult(api.series(requireNotNull(page.section.type), page.cursor), page.cursor)
+        HomeSection.RANKING -> catalogResult(api.ranking(page.cursor), page.cursor)
         HomeSection.SEARCH -> {
             val response = api.search(page.keyword, page.cursor, page.searchId, page.searchBacktrace)
             if (response.verificationRequired) throw SearchVerificationRequired()

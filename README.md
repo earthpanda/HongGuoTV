@@ -1,8 +1,8 @@
-# 红果 TV
+# 红果TV
 
-Android TV 短剧应用骨架，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。首页保留电视导航、卡片网格和遥控器焦点样式。顶部左侧改为「剧集」，右上角提供搜索。
+Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。首页沿用其五列卡片、遥控器焦点和滚动交互。
 
-推荐、剧集和搜索按剧展示，从详情分组选集。播放器按本剧集序连播。「我的」可直接查看本机「接着看」和收藏，剧集详情提供继续观看与收藏操作。当前使用本地演示剧单和两种内置样片，由 FFmpeg 测试图和合成音生成。
+推荐、分类和榜单读取红果官网剧单，搜索覆盖已加载的剧名。推荐卡片直进播放器，分类、榜单和搜索卡片进入详情。「我的」提供本机接着看和剧级收藏。红果播放目前只尝试官网公开的首集媒体。
 
 ## 构建
 
@@ -18,6 +18,32 @@ Android TV 短剧应用骨架，沿用 LanternTV 的 Kotlin、XML、ViewBinding�
 
 1. 先在电视验收样片流程。覆盖首页和搜索进详情、跨组选集、同剧连播、末集结束、返回回焦及冷启动续播。
 2. 在电视验收游客「我的」，覆盖接着看、剧级收藏、移除、空态和重启恢复。红果剧单、分集、媒体和业务账号的接入证据及待验样本见 `D:\work\as\hongguo-research\红果真实接入核查.md`。
-3. 取得适用于 Android TV 的红果目录和媒体样本后，先用一部剧的相邻两集验证详情、画面、声音和切集，再接搜索和分页。红果业务账号先验授权、会话恢复、昵称和头像，再读取云端片单，最后验收手机与电视双端写回。
+3. 按下方七个栏目推进内容接口和界面。媒体联调先用一部剧的相邻两集验证详情、画面、声音和切集。红果业务账号另按授权、资料、云端片单读取、双端写回的顺序验收。
 
-LanternTV 参考版本 `e2aad34`，另参考了本地工作区的搜索入口和导航行为。原许可与图标声明随工程保留。[第三方声明](THIRD_PARTY_NOTICES.md)
+## 首页栏目调整
+
+首页依次显示「推荐」「真人剧」「漫剧」「AI剧」「榜单」「我的」「搜索」，首屏默认进入「推荐」。栏目数据组织参考当贝 A3 上试装的 EDwinpzy/HongGuoTV v1.1.30。 [参考版本内容层](https://github.com/EDwinpzy/HongGuoTV/blob/v1.1.30/core/src/main/kotlin/com/hongguotv/core/ContentRepository.kt)
+
+| 栏目 | 接口与数据 | 确认键行为 |
+| --- | --- | --- |
+| 推荐 | 沿用 `ContentGateway.recommendations(page)`，对照参考项目将三类游客剧单交错混排，按剧 ID 去重。 | 按 OK 确认剧卡后直接进现有 `TvPlayerActivity`。有进度时沿用 `chooseSeriesStart`，无进度时选首个可播集。退出播放时回到原剧卡。 |
+| 真人剧 | 对应参考项目的「短剧」，走 `SHORT` 分类，官网目录为 `real-drama`。 | 剧卡进详情和选集。 |
+| 漫剧 | 走 `COMIC` 分类，官网目录为 `comic-drama`。 | 剧卡进详情和选集。 |
+| AI剧 | 走 `AI` 分类，官网目录为 `ai-drama`。 | 剧卡进详情和选集。 |
+| 榜单 | 使用独立榜单接口，首版对照官网红果热播榜，保留名次与分页。 | 剧卡进详情和选集。 |
+| 我的 | 调用 `LocalLibrary` 的接着看与剧级收藏。 | 接着看进入可续播集，收藏进入剧集详情。 |
+| 搜索 | 通过现有 `SearchActivity` 搜索剧名。当前官网全站搜索请求返回 HTTP 403，首版搜索范围为已载入的剧单，并在搜索页标明范围。 | 结果进详情，返回时保留关键词、列表位置和原卡焦点。 |
+
+### 数据接口任务
+
+1. `HongGuoContentGateway` 使用 `HongGuoHomeCatalog` 读取首页剧单。推荐调用 `recommendations(page)`，从 `1` 开始。真人剧、漫剧、AI剧调用 `series(type, cursor)`，榜单调用 `ranking(cursor)`。分类和榜单从 `cursor = 0` 开始，下一次传上次返回的 `cursor`。五个入口均返回 `SeriesPage`，按 `hasMore` 停止，榜单剧卡另有 `rank`。各栏目独立保留分页状态，追加时沿用 `appendUniqueFeedItems` 按剧 ID 去重。
+2. 分类、榜单、推荐和搜索共用稳定的剧 ID。详情继续走 `seriesDetail(seriesId)`，单集解析走 `episodePlayback(seriesId, episodeId)`。用现有剧和单集标识衔接本机历史与收藏。
+3. 官网真人剧、漫剧、AI剧和热播榜的前两页已核对，可以作为首轮接口样本。官网代表剧公开页可核对第 1–3 集入口，第 1 集有公开 MP4 样本，第 2 集的初始网页没有媒体地址。接口按实际可播集提供播放状态，完整分集和真实连续播放另行验收。
+
+### UI 交接与验收
+
+按表中顺序实现七个入口，保留剧卡、页面加载、空态、重试和返回焦点。推荐直播放复用现有播放器，详情仍用于真人剧、漫剧、AI剧、榜单和搜索。验收三类剧单分别加载及翻页、推荐按 OK 直达播放并返回原卡、榜单顺序、搜索回焦，以及「我的」重启恢复。接口和 UI 联调时以同一组剧 ID 和分集 ID 验证。
+
+接口与参考项目见同级资料目录 `D:\work\as\hongguo-research\参考项目接口与试装.md`。
+
+LanternTV 界面参考版本 `7d72af9`。原许可与图标声明随工程保留。[第三方声明](THIRD_PARTY_NOTICES.md)

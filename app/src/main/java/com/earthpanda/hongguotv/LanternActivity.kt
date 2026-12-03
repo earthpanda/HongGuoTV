@@ -60,18 +60,20 @@ class LanternActivity : DesignPointsActivity() {
     private var librarySection = Section.HISTORY
     private var nextAutoLoadMs = 0L
     private val adapter = HomeRowAdapter(::playCard)
-    private val seriesAdapter = HomeRowAdapter(::playCard)
-    private val libraryAdapter = HomeRowAdapter(::playCard)
+    private val catalogAdapters = Section.entries.filter { it.usesCatalogGrid }
+        .associateWith { HomeRowAdapter(::playCard) }
+    private val libraryAdapter = HomeRowAdapter(::playCard, ::openHistoryDetails)
     private data class LibrarySelection(val section: Section, val id: String, val index: Int)
     private var librarySelection: LibrarySelection? = null
     private val navigationImagePause by lazy { NavigationImagePause(this) }
     private val listEntryAnchors = mutableMapOf<Section, View>()
+    private val browsePositions = mutableMapOf<Section, Int>()
     private var lastSearchKeyword = ""
     private val searchEnabled get() = resources.getBoolean(R.bool.lantern_search_enabled)
     private val searchLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringExtra(SearchActivity.EXTRA_KEYWORD)?.let { lastSearchKeyword = it }
     }
-    private val detailLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    private val libraryLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val selection = librarySelection
         librarySelection = null
         if (selection != null && selection.section == section) {
@@ -82,7 +84,7 @@ class LanternActivity : DesignPointsActivity() {
             renderPage(homeViewModel.state.value) { restoreLibraryFocus(selection.section, index) }
         }
     }
-    private val activeGrid get() = if (section == Section.SERIES) binding.seriesList else binding.list
+    private val activeGrid get() = if (section.usesCatalogGrid) binding.seriesList else binding.list
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::binding.isInitialized) {
             val grid = activeGrid
@@ -95,6 +97,16 @@ class LanternActivity : DesignPointsActivity() {
                 section.isLibrary && binding.mine.hasFocus()
             ) {
                 if (event.repeatCount > 0 || tabForSection(section).requestFocus()) return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                event.repeatCount == 0 && section.isBrowseFeed && tabForSection(section).hasFocus()
+            ) {
+                if (binding.catalogRetry.isShown && binding.catalogRetry.requestFocus()) return true
+                val position = browsePositions[section]?.takeIf { it in homeViewModel.state.value.cards.indices }
+                if (position != null) {
+                    focusCard(section, position)
+                    return true
+                }
             }
             if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                 val focused = grid.findFocus()
@@ -124,7 +136,11 @@ class LanternActivity : DesignPointsActivity() {
             tabForSection(target).requestFocus()
             return
         }
-        binding.list.setSelectedPosition(index / VIDEO_GRID_COLUMNS, ViewHolderTask { holder ->
+        focusCard(target, index)
+    }
+
+    private fun focusCard(target: Section, index: Int) {
+        activeGrid.setSelectedPosition(index / VIDEO_GRID_COLUMNS, ViewHolderTask { holder ->
             if (section == target) {
                 (holder as? HomeRowAdapter.Holder)?.cards?.getOrNull(index % VIDEO_GRID_COLUMNS)?.root?.requestFocus()
             }
@@ -134,7 +150,10 @@ class LanternActivity : DesignPointsActivity() {
     private fun tabForSection(section: Section): View =
         when (section) {
             Section.RECOMMEND -> binding.recommend
-            Section.SERIES -> binding.series
+            Section.SHORT -> binding.realDrama
+            Section.COMIC -> binding.comicDrama
+            Section.AI -> binding.aiDrama
+            Section.RANKING -> binding.ranking
             Section.SEARCH -> binding.search
             Section.FAVORITES -> binding.favorites
             Section.HISTORY -> binding.history
@@ -144,12 +163,26 @@ class LanternActivity : DesignPointsActivity() {
         if (page.section != section) return
         val card = page.cards.getOrNull(index) ?: return
         val series = card.series ?: return
+        val destination = when (section) {
+            Section.RECOMMEND, Section.HISTORY -> TvPlayerActivity.seriesIntent(this, series.id)
+            else -> SeriesDetailActivity.intent(this, series.id)
+        }
         if (section.isLibrary) {
             librarySelection = LibrarySelection(section, card.id, index)
-            detailLauncher.launch(SeriesDetailActivity.intent(this, series.id, fromHistory = card.watching != null))
+            libraryLauncher.launch(destination)
         } else {
-            startActivity(SeriesDetailActivity.intent(this, series.id))
+            startActivity(destination)
         }
+    }
+
+    private fun openHistoryDetails(index: Int): Boolean {
+        val page = homeViewModel.state.value
+        if (section != Section.HISTORY || page.section != section) return false
+        val card = page.cards.getOrNull(index) ?: return false
+        val series = card.series ?: return false
+        librarySelection = LibrarySelection(section, card.id, index)
+        libraryLauncher.launch(SeriesDetailActivity.intent(this, series.id, fromHistory = true))
+        return true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -165,12 +198,19 @@ class LanternActivity : DesignPointsActivity() {
         binding.list.configureContentGrid(rows = true)
         binding.seriesList.configureContentGrid(rows = true)
         binding.list.adapter = adapter
-        binding.seriesList.adapter = seriesAdapter
-        val entryControls = setOf(binding.series, binding.recommend, binding.search)
+        val browseTabs = Section.entries.filter { it.isBrowseFeed }
+        val entryControls = browseTabs.map(::tabForSection).toSet() + binding.search
         binding.root.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
-            if (oldFocus != null && oldFocus in entryControls && newFocus != null &&
-                activeGrid.findFocus() === newFocus) {
-                listEntryAnchors[section] = oldFocus
+            if (newFocus != null && activeGrid.findFocus() === newFocus) {
+                if (oldFocus != null && oldFocus in entryControls) listEntryAnchors[section] = oldFocus
+                if (section.isBrowseFeed) {
+                    val holder = activeGrid.findContainingViewHolder(newFocus) as? HomeRowAdapter.Holder
+                    val row = holder?.bindingAdapterPosition ?: RecyclerView.NO_POSITION
+                    val column = holder?.cards?.indexOfFirst { it.root === newFocus } ?: -1
+                    if (row != RecyclerView.NO_POSITION && column >= 0) {
+                        browsePositions[section] = row * VIDEO_GRID_COLUMNS + column
+                    }
+                }
             }
         }
         binding.list.requestCardPrewarm()
@@ -190,9 +230,13 @@ class LanternActivity : DesignPointsActivity() {
         }
         binding.list.addOnScrollListener(paginationListener)
         binding.seriesList.addOnScrollListener(paginationListener)
-        binding.recommend.setOnClickListener { selectFeed(Section.RECOMMEND) }
+        browseTabs.forEach { target ->
+            val tab = tabForSection(target)
+            tab.setOnClickListener { selectFeed(target) }
+            tab.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(target) }
+        }
         binding.search.setOnClickListener { showSearch() }
-        binding.series.setOnClickListener { selectFeed(Section.SERIES) }
+        binding.catalogRetry.setOnClickListener { homeViewModel.retryEmptyFeed() }
         binding.mine.setOnClickListener { selectLibrary() }
         listOf(Section.HISTORY, Section.FAVORITES).forEach { target ->
             val tab = tabForSection(target)
@@ -203,8 +247,6 @@ class LanternActivity : DesignPointsActivity() {
             }
         }
         binding.recommend.requestFocus()
-        binding.series.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(Section.SERIES) }
-        binding.recommend.setOnFocusChangeListener { _, focused -> if (focused) selectFeed(Section.RECOMMEND) }
         binding.mine.setOnFocusChangeListener { _, focused -> if (focused) selectLibrary() }
         load()
         lifecycleScope.launch {
@@ -221,7 +263,10 @@ class LanternActivity : DesignPointsActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         when (intent.getStringExtra("open_tab")) {
-            "series" -> { selectFeed(Section.SERIES); binding.series.requestFocus() }
+            "series", "short" -> binding.realDrama.requestFocus()
+            "comic" -> binding.comicDrama.requestFocus()
+            "ai" -> binding.aiDrama.requestFocus()
+            "ranking" -> binding.ranking.requestFocus()
             "search" -> showSearch()
             "mine" -> { selectLibrary(); binding.mine.requestFocus() }
             "recommend" -> { selectFeed(Section.RECOMMEND); binding.recommend.requestFocus() }
@@ -282,21 +327,24 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     private fun load() {
-        val showSeries = section == Section.SERIES
-        binding.recommend.isSelected = section == Section.RECOMMEND
-        binding.series.isSelected = showSeries
+        val showCatalog = section.usesCatalogGrid
+        Section.entries.filter { it.isBrowseFeed }.forEach { target ->
+            tabForSection(target).isSelected = section == target
+        }
         binding.mine.isSelected = section.isLibrary
         binding.libraryTabs.isVisible = section.isLibrary
         binding.favorites.isSelected = section == Section.FAVORITES
         binding.history.isSelected = section == Section.HISTORY
         binding.libraryEmpty.isVisible = false
-        binding.list.visibility = if (showSeries) View.INVISIBLE else View.VISIBLE
-        binding.seriesList.visibility = if (showSeries) View.VISIBLE else View.INVISIBLE
+        binding.catalogEmpty.isVisible = false
+        binding.catalogRetry.isVisible = false
+        binding.list.visibility = if (showCatalog) View.INVISIBLE else View.VISIBLE
+        binding.seriesList.visibility = if (showCatalog) View.VISIBLE else View.INVISIBLE
         nextAutoLoadMs = 0
         val grid = activeGrid
         val selectedAdapter = when {
             section.isLibrary -> libraryAdapter
-            showSeries -> seriesAdapter
+            showCatalog -> catalogAdapters.getValue(section)
             else -> adapter
         }
         if (grid.adapter !== selectedAdapter) grid.adapter = selectedAdapter
@@ -320,6 +368,14 @@ class LanternActivity : DesignPointsActivity() {
     private fun renderPage(page: HomePageState, onLibraryCommitted: (() -> Unit)? = null) {
         if (page.section != section) return
         loadingIndicator.setLoading(page.loading && page.cards.isEmpty())
+        if (section.isBrowseFeed) {
+            val empty = !page.loading && page.cards.isEmpty()
+            val retryHadFocus = binding.catalogRetry.hasFocus()
+            binding.catalogEmpty.isVisible = empty && page.error == null
+            binding.catalogRetry.isVisible = empty && page.error != null
+            binding.catalogRetry.nextFocusUpId = tabForSection(section).id
+            if (retryHadFocus && !binding.catalogRetry.isVisible) tabForSection(section).requestFocus()
+        }
         when (section) {
             Section.HISTORY, Section.FAVORITES -> {
                 binding.libraryEmpty.isVisible = page.cards.isEmpty()
@@ -328,7 +384,8 @@ class LanternActivity : DesignPointsActivity() {
                 )
                 libraryAdapter.submit(page.cards, onLibraryCommitted)
             }
-            Section.SERIES -> seriesAdapter.submit(page.cards)
+            Section.SHORT, Section.COMIC, Section.AI, Section.RANKING ->
+                catalogAdapters.getValue(section).submit(page.cards)
             else -> adapter.submit(page.cards)
         }
         val status = when {
@@ -338,8 +395,7 @@ class LanternActivity : DesignPointsActivity() {
             page.cards.isEmpty() && page.loading -> "正在加载…"
             page.cards.isEmpty() -> "暂无内容，请重试"
             page.noNewCards && !page.loading && section.isBrowseFeed -> "暂时没有新内容，可重试"
-            section == Section.SERIES -> "剧集"
-            else -> "推荐"
+            else -> (tabForSection(section) as android.widget.TextView).text
         }
         if (binding.status.text != status) binding.status.text = status
     }

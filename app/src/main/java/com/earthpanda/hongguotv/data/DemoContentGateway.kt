@@ -11,6 +11,7 @@ import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesEpisode
 import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.SeriesSummary
+import com.earthpanda.hongguotv.model.SeriesType
 import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.model.ShortVideo
 import com.earthpanda.hongguotv.model.UserProfile
@@ -62,6 +63,16 @@ internal class DemoContentGateway(
         SeriesDetail(series, synopsis, episodes)
     }
     private val summaries = catalog.map { it.summary }
+    private val shelves = mapOf(
+        SeriesType.SHORT to listOf(summaries[0], summaries[1]),
+        SeriesType.COMIC to listOf(summaries[2], summaries[3]),
+        SeriesType.AI to listOf(summaries[4]),
+    )
+    private val recommended = summaries.indices.flatMap { index ->
+        shelves.values.mapNotNull { it.getOrNull(index) }
+    }.distinctBy(SeriesSummary::id)
+    private val ranked = listOf(summaries[1], summaries[0], summaries[4], summaries[2], summaries[3])
+        .mapIndexed { index, summary -> summary.copy(rank = index + 1) }
     private val bySeriesId = catalog.associateBy { it.summary.id }
     private val episodes = catalog.flatMap { detail -> detail.episodes.map(SeriesEpisode::video) }
     private val episodeSeries = buildMap {
@@ -75,9 +86,11 @@ internal class DemoContentGateway(
     fun historySeries(video: ShortVideo): HistorySeries? = episodeSeries[video.id]
 
     override suspend fun recommendations(page: Int) =
-        summaries.seriesPage((page.toLong() - 1).coerceAtLeast(0) * PAGE_SIZE)
+        recommended.seriesPage((page.toLong() - 1).coerceAtLeast(0) * PAGE_SIZE)
 
-    override suspend fun series(cursor: Long) = summaries.seriesPage(cursor)
+    override suspend fun series(type: SeriesType, cursor: Long) = shelves.getValue(type).seriesPage(cursor)
+
+    override suspend fun ranking(cursor: Long) = ranked.seriesPage(cursor)
 
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String): SearchPage {
         val results = summaries.filter { it.title.contains(keyword.trim(), ignoreCase = true) }.seriesPage(cursor)

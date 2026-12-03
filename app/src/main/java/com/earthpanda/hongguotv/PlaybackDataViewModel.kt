@@ -7,6 +7,7 @@ import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.model.LiveRoom
 import com.earthpanda.hongguotv.model.ShortComment
 import com.earthpanda.hongguotv.model.ShortVideo
+import com.earthpanda.hongguotv.model.chooseSeriesStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -39,10 +40,14 @@ internal class PlaybackDataViewModel(
 
     suspend fun resolveLive(room: LiveRoom) = api.resolveLive(room)
 
-    suspend fun loadSeriesQueue(seriesId: String, episodeId: String) {
+    suspend fun loadSeriesQueue(seriesId: String, episodeId: String?) {
         val series = api.seriesDetail(seriesId)
-        val queue = series.episodes.filter { it.playable }.sortedBy { it.number }.mapNotNull { cardForVideo(it.video) }
-        val selectedIndex = queue.indexOfFirst { it.id == episodeId }
+        val episodes = series.episodes.sortedBy { it.number }
+        val queue = episodes.filter { it.playable }.mapNotNull { cardForVideo(it.video) }
+        val targetId = episodeId ?: chooseSeriesStart(
+            episodes, api.localProgress(queue.map { it.id }),
+        )?.episode?.video?.id
+        val selectedIndex = queue.indexOfFirst { it.id == targetId }
         check(selectedIndex >= 0) { "该分集暂不可播放" }
         items = queue
         index = selectedIndex

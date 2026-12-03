@@ -2,12 +2,15 @@ package com.earthpanda.hongguotv.model
 
 import kotlinx.serialization.Serializable
 
+enum class SeriesType { SHORT, COMIC, AI }
+
 @Serializable
 data class SeriesSummary(
     val id: String,
     val title: String,
     val coverUrl: String?,
     val episodeCount: Int,
+    val rank: Int? = null,
 )
 
 data class SeriesPage(

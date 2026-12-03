@@ -9,6 +9,7 @@ import com.earthpanda.hongguotv.model.PlaybackProgress
 import com.earthpanda.hongguotv.model.SearchPage
 import com.earthpanda.hongguotv.model.SeriesDetail
 import com.earthpanda.hongguotv.model.SeriesPage
+import com.earthpanda.hongguotv.model.SeriesType
 import com.earthpanda.hongguotv.model.ShortVideo
 import com.earthpanda.hongguotv.model.UserProfile
 import com.earthpanda.hongguotv.model.VideoPage
@@ -16,7 +17,8 @@ import com.earthpanda.hongguotv.model.VideoPage
 /** UI-facing data contract. Reads do not mutate account data; writes require an explicit call. */
 interface ContentGateway {
     suspend fun recommendations(page: Int): SeriesPage
-    suspend fun series(cursor: Long = 0): SeriesPage
+    suspend fun series(type: SeriesType, cursor: Long = 0): SeriesPage
+    suspend fun ranking(cursor: Long = 0): SeriesPage
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage
     suspend fun seriesDetail(seriesId: String): SeriesDetail
     suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>

@@ -6,14 +6,14 @@
     <FrameLayout android:layout_width="match_parent" android:layout_height="72pt"
         android:layout_marginBottom="16pt">
         <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_gravity="center" android:orientation="horizontal" android:gravity="center">
-            <TextView android:id="@+id/series" style="@style/LanternHomeTab" android:text="剧集" />
-            <TextView android:id="@+id/recommend" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="推荐" />
-            <TextView android:id="@+id/mine" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="我的" />
+            <TextView android:id="@+id/recommend" style="@style/LanternHomeTab" android:text="@string/home_recommend" />
+            <TextView android:id="@+id/real_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_real_drama" />
+            <TextView android:id="@+id/comic_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_comic_drama" />
+            <TextView android:id="@+id/ai_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ai_drama" />
+            <TextView android:id="@+id/ranking" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ranking" />
+            <TextView android:id="@+id/mine" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_mine" />
+            <TextView android:id="@+id/search" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_search" />
         </LinearLayout>
-        <ImageView android:id="@+id/search" android:layout_width="72pt" android:layout_height="72pt"
-            android:layout_gravity="end|center_vertical" android:padding="20pt" android:focusable="true" android:clickable="true"
-            android:background="@drawable/lantern_search_background" android:src="@drawable/lantern_search_icon"
-            android:tint="@color/lantern_home_tab_text" android:contentDescription="搜索" />
     </FrameLayout>
     <LinearLayout android:id="@+id/library_tabs" android:layout_width="match_parent" android:layout_height="66pt"
         android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone">
@@ -24,6 +24,11 @@
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginStart="-68pt" android:layout_marginEnd="-68pt" android:clipChildren="true">
         <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false" />
         <androidx.leanback.widget.VerticalGridView android:id="@+id/series_list" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="invisible" android:clipChildren="false" android:clipToPadding="false" />
+        <TextView android:id="@+id/catalog_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:text="@string/home_catalog_empty"
+            android:textColor="@color/lantern_home_foreground_muted" android:textSize="23pt" android:visibility="gone" />
+        <TextView android:id="@+id/catalog_retry" style="@style/LanternHomeTab"
+            android:layout_gravity="center" android:text="@string/series_retry" android:visibility="gone" />
         <TextView android:id="@+id/library_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:textColor="@color/lantern_home_foreground_muted" android:textSize="23pt" android:visibility="gone" />

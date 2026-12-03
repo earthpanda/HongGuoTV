@@ -59,7 +59,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
     internal companion object {
         private const val STATE_EPISODE_ID = "current_episode"
 
-        fun seriesIntent(context: android.content.Context, seriesId: String, episodeId: String) =
+        fun seriesIntent(context: android.content.Context, seriesId: String, episodeId: String? = null) =
             Intent(context, TvPlayerActivity::class.java)
                 .putExtra(SeriesDetailActivity.EXTRA_SERIES_ID, seriesId)
                 .putExtra(SeriesDetailActivity.EXTRA_EPISODE_ID, episodeId)
@@ -211,7 +211,7 @@ class TvPlayerActivity : DesignPointsActivity(), SurfaceHolder.Callback {
         lifecycleScope.launch {
             try {
                 if (playbackData.items.isEmpty()) {
-                    playbackData.loadSeriesQueue(requireNotNull(seriesId), requireNotNull(episodeId))
+                    playbackData.loadSeriesQueue(requireNotNull(seriesId), episodeId)
                 }
                 items = playbackData.items
                 itemIndex = playbackData.index
