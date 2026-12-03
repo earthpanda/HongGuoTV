@@ -1,5 +1,6 @@
 package com.earthpanda.hongguotv.data
 
+import android.util.LruCache
 import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.SeriesType
@@ -29,6 +30,11 @@ internal class HongGuoHomeCatalog(
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build(),
     private val site: HttpUrl = "https://hongguoduanju.com/".toHttpUrl(),
 ) {
+    private data class CategoryKey(val type: SeriesType, val page: Int)
+    private data class CachedPage(val page: SeriesPage, val loadedAtNs: Long)
+
+    private val categoryCache = LruCache<CategoryKey, CachedPage>(24)
+
     /** Recommendation takes a 1-based page. Lists take 0 initially and the returned cursor thereafter. */
     suspend fun recommendations(page: Int): SeriesPage = coroutineScope {
         require(page >= 1)
@@ -56,6 +62,10 @@ internal class HongGuoHomeCatalog(
     }
 
     private suspend fun categoryPage(type: SeriesType, page: Int): SeriesPage {
+        val key = CategoryKey(type, page)
+        categoryCache.get(key)?.let { cached ->
+            if (System.nanoTime() - cached.loadedAtNs < CATEGORY_CACHE_LIFETIME_NS) return cached.page
+        }
         val path = when (type) {
             SeriesType.SHORT -> "real-drama"
             SeriesType.COMIC -> "comic-drama"
@@ -63,9 +73,11 @@ internal class HongGuoHomeCatalog(
         }
         val data = loadPage("category/$path", page)
         val content = data["category_$"].objectValue() ?: throw IOException("红果分类暂不可用")
-        return readPage(content, "recommendList", page) { row ->
+        val result = readPage(content, "recommendList", page) { row ->
             summary(row.text("series_id"), row.text("series_name"), row.text("series_cover"), row.int("episode_cnt"))
         }
+        categoryCache.put(key, CachedPage(result, System.nanoTime()))
+        return result
     }
 
     private fun requestPage(cursor: Long): Int {
@@ -161,6 +173,7 @@ internal class HongGuoHomeCatalog(
     private fun JsonObject.int(key: String) = (this[key] as? JsonPrimitive)?.intOrNull
 
     private companion object {
+        const val CATEGORY_CACHE_LIFETIME_NS = 60_000_000_000L
         val SERIES_ID = Regex("[0-9]{1,30}")
         val JSON_LD = Regex("""<script\b[^>]*\btype=["']application/ld\+json["'][^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
         // The page serializes router data on one line before the rest of the script.

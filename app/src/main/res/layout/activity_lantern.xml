@@ -21,9 +21,8 @@
         <TextView android:id="@+id/favorites" style="@style/LanternAccountTab" android:text="@string/library_favorite" />
     </LinearLayout>
     <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
-    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginStart="-68pt" android:layout_marginEnd="-68pt" android:clipChildren="true">
+    <FrameLayout android:id="@+id/home_grid_host" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginStart="-68pt" android:layout_marginEnd="-68pt" android:clipChildren="true">
         <androidx.leanback.widget.VerticalGridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" android:clipChildren="false" android:clipToPadding="false" />
-        <androidx.leanback.widget.VerticalGridView android:id="@+id/series_list" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="invisible" android:clipChildren="false" android:clipToPadding="false" />
         <TextView android:id="@+id/catalog_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="center" android:text="@string/home_catalog_empty"
             android:textColor="@color/lantern_home_foreground_muted" android:textSize="23pt" android:visibility="gone" />
