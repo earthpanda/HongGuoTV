@@ -1,5 +1,6 @@
 package com.earthpanda.hongguotv.contract
 
+import com.earthpanda.hongguotv.data.ResolvedEpisodeSource
 import com.earthpanda.hongguotv.model.CollectionPage
 import com.earthpanda.hongguotv.model.CommentPage
 import com.earthpanda.hongguotv.model.DanmakuMessage
@@ -26,6 +27,13 @@ interface ContentGateway {
     suspend fun relatedSeries(detail: SeriesDetail): List<SeriesSummary> = emptyList()
     suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> = emptyList()
     suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>
+    suspend fun episodePlaybackSource(seriesId: String, episodeId: String, afterSourceId: String? = null): ResolvedEpisodeSource? =
+        if (afterSourceId == null) {
+            episodePlayback(seriesId, episodeId).takeIf { it.isNotEmpty() }
+                ?.let { ResolvedEpisodeSource("episode", it) }
+        } else {
+            null
+        }
     suspend fun authorProfile(authorSecUid: String): UserProfile
     suspend fun authorVideos(authorSecUid: String, cursor: Long = 0): VideoPage
     suspend fun authorLikedVideos(authorSecUid: String, cursor: Long = 0): VideoPage =

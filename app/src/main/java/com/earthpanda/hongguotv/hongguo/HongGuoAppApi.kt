@@ -3,25 +3,46 @@ package com.earthpanda.hongguotv.hongguo
 
 import android.content.Context
 import android.util.Log
+import com.earthpanda.hongguotv.safeUpstream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.CookieJar
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
+import org.json.JSONException
 
 /**
  * 红果 App 接口客户端：匿名设备注册 -> 完整分集目录 -> 播放模型 -> 可播放地址。
  * 移植自参考项目 kotlin-tv/core 的 ContentRepository / MobilePlayback / DeviceRegister。
  */
 internal class HongGuoAppApi(context: Context) {
+    enum class PlaybackRoute(val id: String) {
+        SKYDEADPENG("skydeadpeng-player"),
+        LVGUO("lvguo-dynamic"),
+        ASTON314("aston314-single"),
+        PRELOAD("hongguo-preload"),
+        VIDEO_TAB("hongguo-video-tab"),
+        SINGLE("hongguo-single"),
+    }
+
+    class PlaybackHttpException(val status: Int) : IOException("HTTP $status")
+    class EmptyPlaybackResponse : IOException("响应为空白")
+
     private val prefs = context.getSharedPreferences("hongguo-app-identity", Context.MODE_PRIVATE)
     private val http = OkHttpClient.Builder()
         .cookieJar(CookieJar.NO_COOKIES)
@@ -39,6 +60,7 @@ internal class HongGuoAppApi(context: Context) {
 
     private val directorySigner = Signer()
     private val playbackSigner = Signer(mobileV5 = false)
+    private val mobilePlaybackSigner = Signer(mobileV5 = true)
 
     fun identity(): Identity {
         identity?.let { return it }
@@ -112,98 +134,99 @@ internal class HongGuoAppApi(context: Context) {
         throw IOException("完整分集暂不可用", failure)
     }
 
-    /** 单集可播放地址：先走 App 现行 v5 预加载模型，再回退旧播放模型接口。 */
-    fun playbackUrls(episodeId: String): List<String> {
-        require(episodeId.matches(ID))
+    suspend fun playbackUrls(episodeId: String, route: PlaybackRoute): List<String> {
+        if (!episodeId.matches(ID)) return emptyList()
         val who = identity()
-        val attempts = listOf<() -> List<Rendition>>(
-            { mobileLadder(episodeId, who) },
-            { videoTabModel(episodeId, who) },
-            { singleVideoModel(episodeId, who) },
-        )
-        var failure: Exception? = null
-        for (attempt in attempts) {
-            try {
-                val renditions = attempt()
-                val playable = renditions
-                    .filter { it.url.startsWith("https://") }
-                    .sortedByDescending { it.quality }
-                val urls = playable
-                    .flatMap { listOfNotNull(it.url, it.backupUrl) }
-                    .distinct()
-                if (urls.isNotEmpty()) {
-                    // 加密片源的内容密钥与 URL 一起登记，供本地播放代理解密。
-                    for (rendition in playable) {
-                        val key = rendition.key ?: continue
-                        MediaContentKeys.put(rendition.url, key)
-                        rendition.backupUrl?.let { MediaContentKeys.put(it, key) }
-                    }
-                    Log.i(TAG, "取流成功 episode=$episodeId renditions=${renditions.size} urls=${urls.size} encrypted=${playable.count { it.key != null }}")
-                    return urls
-                }
-            } catch (problem: Exception) {
-                failure = problem
-                Log.w(TAG, "取流失败 episode=$episodeId ${problem.javaClass.simpleName}: ${problem.message}")
-            }
+        currentCoroutineContext().ensureActive()
+        val renditions = when (route) {
+            PlaybackRoute.SKYDEADPENG -> multiVideoModel(
+                episodeId, who, "https://$HOST_A/novel/player/multi_video_model/player/v1",
+                scene = "player", deviceLevel = 1,
+            )
+            PlaybackRoute.LVGUO -> multiVideoModel(
+                episodeId, who, "https://$HOST_A/novel/player/multi_video_model/default/v1/",
+                scene = "default", deviceLevel = 1, lvguo = true,
+            )
+            PlaybackRoute.ASTON314 -> singleVideoModel(episodeId, who, HOST_B)
+            PlaybackRoute.PRELOAD -> multiVideoModel(
+                episodeId, who, "https://$PRIMARY_HOST/novel/player/multi_video_model/preload/v1",
+                scene = "preload", deviceLevel = 4,
+            )
+            PlaybackRoute.VIDEO_TAB -> videoTabModel(episodeId, who)
+            PlaybackRoute.SINGLE -> singleVideoModel(episodeId, who, PRIMARY_HOST)
         }
-        throw IOException("该分集暂无可用播放地址", failure)
+        return renditions.sortedByDescending { it.quality }.flatMap { rendition ->
+            val urls = (listOf(rendition.url) + rendition.backupUrls)
+                .filter { it.toHttpUrlOrNull()?.let(::safeUpstream) == true }
+            rendition.key?.let { key -> urls.forEach { MediaContentKeys.put(it, key) } }
+            urls
+        }.distinct()
     }
 
-    // --- v5 预加载播放模型 ---
-
-    private fun mobileLadder(id: String, who: Identity): List<Rendition> {
+    private suspend fun multiVideoModel(
+        id: String,
+        who: Identity,
+        endpoint: String,
+        scene: String,
+        deviceLevel: Int,
+        lvguo: Boolean = false,
+    ): List<Rendition> {
         val now = System.currentTimeMillis()
-        val values = mobileQuery(who.values) + mapOf("_rticket" to now.toString())
-        val endpoint = "https://$PRIMARY_HOST/novel/player/multi_video_model/preload/v1"
+        val values = if (lvguo) lvguoQuery(who) else mobileQuery(who.values) + mapOf("_rticket" to now.toString())
         val root = JSONObject(
-            """{"biz_param":{"detail_page_version":0,"device_level":4,"disable_digg_stat":false,""" +
+            """{"biz_param":{"detail_page_version":0,"device_level":$deviceLevel,"disable_digg_stat":false,""" +
                 """"disable_video_relate_book":false,"need_all_video_definition":true,""" +
                 """"need_mp4_align":false,"use_os_player":false,"use_server_dns":false,""" +
-                """"video_platform":1024},"mixed_video_id_map":{"1004":["$id"]},"dr_scene":"preload"}"""
+                """"video_platform":1024},"mixed_video_id_map":{"1004":["$id"]},"dr_scene":"$scene"}"""
         )
+        if (lvguo) root.put("video_id", id).put("content_type", 1)
         val bytes = root.toString().toByteArray(Charsets.UTF_8).gzip()
-        val signed = Signer(mobileV5 = true).signPlayback(endpoint, values, bytes, now)
+        val signed = mobilePlaybackSigner.signPlayback(endpoint, values, bytes, now)
         val request = Request.Builder().url(signed.url)
-            .header("User-Agent", System.getProperty("http.agent", "okhttp/4.12.0"))
+            .header("User-Agent", when {
+                lvguo -> LVGUO_UA
+                scene == "player" -> VendorConstants.VIDEO_UA.replace("/71332", "/74532")
+                else -> System.getProperty("http.agent", "okhttp/4.12.0")
+            })
             .header("Accept", "application/json")
             .header("Content-Encoding", "gzip")
             .header("x-ss-stub", md5Hex(bytes))
             .apply { signed.headers.forEach { (k, v) -> header(k, v) } }
             .post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        val response = execute(request)
-        val json = JSONObject(response)
-        PlaybackModelParser.checkStatus(json)
-        val data = json.optJSONObject("data") ?: throw IOException("播放模型为空")
-        val entries = data.optJSONObject("1004") ?: data
-        val raw = entries.optJSONObject(id)?.opt("video_model") ?: entries.opt(id)
-            ?: throw IOException("播放模型缺少 video_model")
-        val model = PlaybackModelParser.objectValue(raw) ?: throw IOException("播放模型格式异常")
-        return compatible(model, acceptable = true)
+        return resolveModel(request, id)
     }
 
-    /** v5 模型只给一种编码时，按参考项目做法再请求 fallback_api 的 codec_type 1/3 档。 */
-    private fun compatible(model: JSONObject, acceptable: Boolean): List<Rendition> {
+    private suspend fun resolveModel(request: Request, id: String, single: Boolean = false): List<Rendition> {
+        val json = JSONObject(executePlayback(request))
+        PlaybackModelParser.checkStatus(json)
+        val data = json.optJSONObject("data") ?: throw IOException("播放模型为空")
+        val entries = data.optJSONObject("1004") ?: data.optJSONObject("video_model_data") ?: data
+        val model = entries.optJSONObject(id)?.let(PlaybackModelParser::model)
+            ?: (entries.opt(id) as? String)?.let(PlaybackModelParser::objectValue)
+            ?: data.takeIf { single }?.let(PlaybackModelParser::model)
+            ?: throw IOException("播放模型缺少当前分集")
         val rows = PlaybackModelParser.renditions(model)
-        if (rows.isNotEmpty() || !acceptable) return rows
-        val endpoint = PlaybackModelParser.fallback(model) ?: return rows
-        val collected = rows.toMutableList()
-        for (codec in listOf("1", "3")) {
+        if (rows.isNotEmpty()) return rows
+        val fallback = PlaybackModelParser.fallback(model)?.toHttpUrlOrNull()
+            ?.takeIf(::safeUpstream) ?: return emptyList()
+        for (codec in listOf(null, "1", "3")) {
+            val url = if (codec == null) fallback
+                else fallback.newBuilder().setQueryParameter("codec_type", codec).build()
             try {
-                val url = endpoint.toHttpUrl().newBuilder()
-                    .setQueryParameter("codec_type", codec).build().toString()
-                val root = JSONObject(execute(Request.Builder().url(url)
+                val root = JSONObject(executePlayback(Request.Builder().url(url)
                     .header("Accept", "application/json").get().build()))
                 val data = root.optJSONObject("video_info")?.optJSONObject("data") ?: continue
-                PlaybackModelParser.renditions(data)
-                    .filter { row -> collected.none { it.url == row.url } }
-                    .forEach(collected::add)
-                if (collected.isNotEmpty()) break
-            } catch (problem: Exception) {
-                Log.w(TAG, "备用编码档 $codec 失败: ${problem.message}")
+                val candidates = PlaybackModelParser.renditions(data)
+                if (candidates.isNotEmpty()) return candidates
+            } catch (problem: IOException) {
+                if (problem is PlaybackHttpException && problem.status in setOf(401, 403, 429)) throw problem
+                Log.w(TAG, "fallback host=${fallback.host} codec=$codec reason=${problem.javaClass.simpleName}")
+            } catch (_: JSONException) {
+                Log.w(TAG, "fallback host=${fallback.host} codec=$codec reason=invalid_json")
             }
         }
-        return collected
+        return emptyList()
     }
 
     private fun mobileQuery(device: Map<String, String>) = linkedMapOf(
@@ -218,9 +241,18 @@ internal class HongGuoAppApi(context: Context) {
         "device_id" to device.getValue("device_id"),
     )
 
+    private fun lvguoQuery(who: Identity): Map<String, String> = who.values + mapOf(
+        "_rticket" to "0", "channel" to "vivo_8662_64",
+        "version_code" to "74332", "version_name" to "7.4.3.32",
+        "manifest_version_code" to "74332", "update_version_code" to "74332", "pv_player" to "74332",
+        "resolution" to "1920*1080", "dpi" to "280", "host_abi" to "arm64-v8a",
+        "device_type" to "PGT-AN10", "device_brand" to "HONOR", "os_api" to "31", "os_version" to "12",
+        "rom_version" to "V417IR+release-keys",
+    )
+
     // --- 旧播放模型回退 ---
 
-    private fun videoTabModel(id: String, who: Identity): List<Rendition> {
+    private suspend fun videoTabModel(id: String, who: Identity): List<Rendition> {
         val now = System.currentTimeMillis()
         val profile = playbackProfile(who) + mapOf("_rticket" to now.toString())
         val extra = mapOf(
@@ -241,17 +273,10 @@ internal class HongGuoAppApi(context: Context) {
                 if (who.cookie.isNotBlank()) header("Cookie", who.cookie)
             }
             .build()
-        val json = JSONObject(execute(request))
-        PlaybackModelParser.checkStatus(json)
-        val data = json.optJSONObject("data") ?: throw IOException("播放模型为空")
-        val rows = data.optJSONObject("video_model_data") ?: data
-        val entry = rows.optJSONObject(id) ?: throw IOException("播放模型缺少当前分集")
-        val model = PlaybackModelParser.objectValue(entry.opt("video_model"))
-            ?: throw IOException("播放模型格式异常")
-        return PlaybackModelParser.renditions(model)
+        return resolveModel(request, id)
     }
 
-    private fun singleVideoModel(id: String, who: Identity): List<Rendition> {
+    private suspend fun singleVideoModel(id: String, who: Identity, host: String): List<Rendition> {
         val now = System.currentTimeMillis()
         val allowed = setOf(
             "ac", "channel", "aid", "app_name", "version_code", "version_name",
@@ -266,7 +291,7 @@ internal class HongGuoAppApi(context: Context) {
         val payload = """{"biz_param":{"need_all_video_definition":true,"video_platform":3},"content_type":1,"video_id":"$id"}"""
             .toByteArray()
         val signed = playbackSigner.signPlayback(
-            "https://$PRIMARY_HOST/novel/player/video_model/v1/", profile, payload, now,
+            "https://$host/novel/player/video_model/v1/", profile, payload, now,
         )
         val request = Request.Builder().url(signed.url)
             .header("User-Agent", VendorConstants.VIDEO_UA.replace("/71332", "/73532"))
@@ -276,13 +301,7 @@ internal class HongGuoAppApi(context: Context) {
             .apply { signed.headers.forEach { (k, v) -> header(k, v) } }
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        val json = JSONObject(execute(request))
-        PlaybackModelParser.checkStatus(json)
-        val data = json.optJSONObject("data") ?: throw IOException("播放模型为空")
-        val model = PlaybackModelParser.objectValue(data.opt("video_model"))
-            ?: data.takeIf { it.optJSONArray("video_list") != null }
-            ?: throw IOException("播放模型格式异常")
-        return PlaybackModelParser.renditions(model)
+        return resolveModel(request, id, single = true)
     }
 
     private fun playbackProfile(who: Identity): Map<String, String> =
@@ -292,25 +311,37 @@ internal class HongGuoAppApi(context: Context) {
             "version_name" to "7.3.9.32",
         )
 
-    private fun execute(request: Request): String {
-        http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body ?: throw IOException("响应为空")
-            val text = body.string()
-            if (text.isBlank()) {
-                val networkResponse = response.networkResponse ?: response
-                Log.w(
-                    TAG,
-                    "空白响应 code=${response.code} protocol=${response.protocol} " +
-                        "contentLength=${networkResponse.header("Content-Length") ?: "unknown"} " +
-                        "contentEncoding=${networkResponse.header("Content-Encoding") ?: "identity"} " +
-                        "textLength=${text.length} elapsedMs=${response.receivedResponseAtMillis - response.sentRequestAtMillis}",
-                )
-                throw IOException("响应为空白")
+    private fun execute(request: Request): String =
+        http.newCall(request).execute().use { readResponse(request, it) }
+
+    private suspend fun executePlayback(request: Request): String = suspendCancellableCoroutine { continuation ->
+        val call = http.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+            override fun onResponse(call: Call, response: Response) {
+                continuation.resumeWith(runCatching { response.use { readResponse(request, it) } })
             }
-            Log.i(TAG, "HTTP ${response.code} ${request.url.encodedPath} ${text.length}B")
-            return text
+        })
+    }
+
+    private fun readResponse(request: Request, response: Response): String {
+        if (!response.isSuccessful) throw PlaybackHttpException(response.code)
+        val text = response.body?.string().orEmpty()
+        if (text.isBlank()) {
+            val networkResponse = response.networkResponse ?: response
+            Log.w(
+                TAG,
+                "空白响应 host=${request.url.host} path=${request.url.encodedPath} " +
+                    "code=${response.code} protocol=${response.protocol} " +
+                    "contentLength=${networkResponse.header("Content-Length") ?: "unknown"} " +
+                    "contentEncoding=${networkResponse.header("Content-Encoding") ?: "identity"} " +
+                    "textLength=${text.length} elapsedMs=${response.receivedResponseAtMillis - response.sentRequestAtMillis}",
+            )
+            throw EmptyPlaybackResponse()
         }
+        Log.i(TAG, "HTTP ${response.code} ${request.url.encodedPath} ${text.length}B")
+        return text
     }
 
     private fun ByteArray.gzip(): ByteArray =
@@ -323,9 +354,10 @@ internal class HongGuoAppApi(context: Context) {
         const val TAG = "HongGuoApi"
         val ID = Regex("[0-9]{1,30}")
         const val PRIMARY_HOST = "reading.snssdk.com"
-        val DIRECTORY_HOSTS = listOf(
-            "api5-normal-sinfonlinea.fqnovel.com",
-            "api5-normal-sinfonlineb.fqnovel.com",
-        )
+        const val HOST_A = "api5-normal-sinfonlinea.fqnovel.com"
+        const val HOST_B = "api5-normal-sinfonlineb.fqnovel.com"
+        const val LVGUO_UA =
+            "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)"
+        val DIRECTORY_HOSTS = listOf(HOST_A, HOST_B)
     }
 }

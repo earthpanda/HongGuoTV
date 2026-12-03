@@ -14,7 +14,7 @@ internal data class Rendition(
     val height: Int?,
     val url: String,
     val key: ByteArray?,
-    val backupUrl: String? = null,
+    val backupUrls: List<String> = emptyList(),
 )
 
 /** Pure parsing of the App playback model; no network and no entitlement changes. */
@@ -32,7 +32,7 @@ internal object PlaybackModelParser {
     }
 
     fun model(data: JSONObject): JSONObject? = objectValue(data.opt("video_model"))
-        ?: data.takeIf { it.optJSONArray("video_list") != null }
+        ?: data.takeIf { it.has("video_list") || it.has("fallback_api") }
 
     fun fallback(model: JSONObject): String? {
         val raw = model.opt("fallback_api")
@@ -72,20 +72,25 @@ internal object PlaybackModelParser {
                 if (encryption != null && key == null &&
                     encryption.opt("encrypt") !in listOf(false, 0, "0", "false")
                 ) return@runCatching null
-                fun decodedUrl(field: String): String? = runCatching {
-                    val raw = cleanUrl(entry.str(field))
+                fun decodedUrl(value: String): String? = runCatching {
+                    val raw = cleanUrl(value)
                     if (raw.isEmpty()) null
                     else url(raw) ?: url(
                         if (seed != null) MediaCryptoPort.decryptUrl(raw, seed)
                         else String(decode64(raw), Charsets.UTF_8),
                     )
                 }.getOrNull()
-                val backup = decodedUrl("backup_url_1")
-                val resolved = decodedUrl("main_url") ?: decodedUrl("play_url") ?: backup
-                    ?: return@runCatching null
+                val backupList = entry.optJSONArray("backup_url_list")?.let { array ->
+                    (0 until array.length()).map(array::optString)
+                }.orEmpty()
+                val backups = listOf(entry.str("backup_url_1"), entry.str("backup_url")) +
+                    backupList
+                val urls = (listOf(entry.str("main_url"), entry.str("play_url")) + backups)
+                    .mapNotNull(::decodedUrl).filter { it.startsWith("https://") }.distinct()
+                val resolved = urls.firstOrNull() ?: return@runCatching null
                 val meta = entry.optJSONObject("video_meta")
-                val width = entry.optInt("vwidth", meta?.optInt("vwidth", 0) ?: 0)
-                val height = entry.optInt("vheight", meta?.optInt("vheight", 0) ?: 0)
+                val width = entry.optInt("vwidth", entry.optInt("width", meta?.optInt("vwidth", 0) ?: 0))
+                val height = entry.optInt("vheight", entry.optInt("height", meta?.optInt("vheight", 0) ?: 0))
                 val dimensions = if (width > 0 && height > 0) minOf(width, height).toString() else ""
                 val quality = qualityNumber(
                     entry.str("quality_desc")
@@ -102,7 +107,7 @@ internal object PlaybackModelParser {
                     .ifEmpty { meta?.str("codec_type").orEmpty() }.lowercase()
                 Rendition(
                     quality, label, width.takeIf { it > 0 }, height.takeIf { it > 0 },
-                    resolved, key, backup?.takeUnless { it == resolved },
+                    resolved, key, urls.drop(1),
                 )
             }.getOrNull()
         }

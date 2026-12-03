@@ -253,7 +253,11 @@ internal class TvPlayer(
     private var playbackForeground = false
     private var warmupJob: Job? = null
     private var warmup: PlaybackWarmup? = null
-    private data class ResolvedSources(val urls: List<String>, val resolvedAtMs: Long = SystemClock.elapsedRealtime()) {
+    private data class ResolvedSources(
+        val urls: List<String>,
+        val resolvedAtMs: Long = SystemClock.elapsedRealtime(),
+        val sourceId: String? = null,
+    ) {
         fun isRecent() = SystemClock.elapsedRealtime() - resolvedAtMs < RECENT_PLAYBACK_SOURCE_MS
     }
     private val recentEpisodeSources = LruCache<String, ResolvedSources>(2)
@@ -518,12 +522,12 @@ internal class TvPlayer(
                     playbackData.resumePosition(video)
                 } ?: 0L
                 android.util.Log.i("LanternPlayback", "switch prepared elapsedMs=${SystemClock.elapsedRealtime() - startedAt} standby=${preparedPlayer != null} restore=${restoreMs > 1000}")
-                val preloadedSources = nextCandidate?.let { ResolvedSources(it.urls, it.resolvedAtMs) }
+                val preloadedSources = nextCandidate?.let { ResolvedSources(it.urls, it.resolvedAtMs, it.sourceId) }
                     ?: recentEpisodeSources.get(item.id)?.takeIf { it.isRecent() }
                 var sources = preloadedSources ?: resolveSources(item)
                 check(item.liveRoom != null || sources.urls.isNotEmpty()) { "该分集暂不可播放" }
                 var refreshedSources = false
-                android.util.Log.i("LanternPlayback", "switch source elapsedMs=${SystemClock.elapsedRealtime() - startedAt} candidates=${sources.urls.size} preloaded=${preloadedSources != null}")
+                android.util.Log.i("LanternPlayback", "switch source elapsedMs=${SystemClock.elapsedRealtime() - startedAt} source=${sources.sourceId} candidates=${sources.urls.size} preloaded=${preloadedSources != null}")
                 var retries = 0
                 var outputFallback = false
                 var lastPosition = restoreMs
@@ -560,7 +564,7 @@ internal class TvPlayer(
                     result = loadSource(created, bridge, item.live, demoResource)
                 }
                 val rejection = (result as? CommandResult.Rejected)?.failure
-                if (rejection != null && !searchingForPicture) {
+                if (rejection != null && !searchingForPicture && rejection.code != PlaybackErrorCode.SOURCE_IO) {
                     unavailableMessage = "无法打开视频：${rejection.code}"
                     break
                 }
@@ -603,6 +607,9 @@ internal class TvPlayer(
                         if (!item.live) mediaRoutes.recordStart(mediaUrl, SystemClock.elapsedRealtime() - attemptStartedAt)
                         if (item.video?.seriesId != null) {
                             recentEpisodeSources.put(item.id, sources.copy(urls = listOf(mediaUrl) + (sources.urls - mediaUrl)))
+                        }
+                        sources.sourceId?.let { sourceId ->
+                            android.util.Log.i("EpisodeSource", "item=${item.id} source=$sourceId result=playing")
                         }
                     }
                     if (hasPicture && value.phase == PlaybackPhase.PLAYING && binding.videoCover.visibility == View.VISIBLE) {
@@ -721,11 +728,33 @@ internal class TvPlayer(
                     setControls(false)
                     continue
                 }
+                val sourceId = sources.sourceId
+                val sourceFailure = code == PlaybackErrorCode.SOURCE_IO || missingVideo
+                val sourceExhausted = sourceFailure && sourceId != null && retries >= sources.urls.lastIndex
+                if (sourceExhausted) {
+                    android.util.Log.w("EpisodeSource", "item=${item.id} source=$sourceId result=media_failed code=$code missingVideo=$missingVideo")
+                    val next = resolveSources(item, afterSourceId = sourceId)
+                    if (next.urls.isNotEmpty()) {
+                        sources = next
+                        retries = 0
+                        refreshedSources = true
+                        outputFallback = false
+                        speedApplied = false
+                        proxy?.close()
+                        proxy = null
+                        restoreMs = lastPosition
+                        restored = false
+                        continue
+                    }
+                    unavailableMessage = if (searchingForPicture) getString(R.string.player_no_video_stream)
+                        else "该分集暂不可播放"
+                    break
+                }
                 if (searchingForPicture && retries >= sources.urls.lastIndex) {
                     unavailableMessage = getString(R.string.player_no_video_stream)
                     break
                 }
-                if (!searchingForPicture && (code != PlaybackErrorCode.SOURCE_IO || retries >= 2)) {
+                if (!searchingForPicture && (code != PlaybackErrorCode.SOURCE_IO || sourceId == null && retries >= 2)) {
                     unavailableMessage = binding.status.text.toString()
                     break
                 }
@@ -744,7 +773,7 @@ internal class TvPlayer(
                 if (searchingForPicture) {
                     binding.status.text = "正在切换播放地址"
                 } else {
-                    binding.status.text = "连接中断，正在重试（$retries/2）"
+                    binding.status.text = "连接中断，正在切换播放地址"
                     setControls(true)
                     if (item.live || attemptPlayed || retries >= sources.urls.size) delay(retries * 1000L)
                 }
@@ -794,7 +823,7 @@ internal class TvPlayer(
                 if (generation != playbackGeneration || !playbackForeground) return@launch
                 val mediaUrl = sources.urls.firstOrNull() ?: return@launch
                 if (mediaUrl == DEMO_MEDIA_URI || mediaUrl == DEMO_COLOR_BARS_URI) return@launch
-                val preparedNext = PlaybackWarmup(next.id, sources.urls, sources.resolvedAtMs, MediaProxy(mediaUrl))
+                val preparedNext = PlaybackWarmup(next.id, sources.urls, sources.resolvedAtMs, MediaProxy(mediaUrl), sources.sourceId)
                 candidate = preparedNext
                 warmup?.close()
                 warmup = preparedNext
@@ -808,13 +837,20 @@ internal class TvPlayer(
         }
     }
 
-    private suspend fun resolveSources(item: CardItem): ResolvedSources {
-        val urls = item.playbackUrls()
-        return ResolvedSources(if (item.live) urls else mediaRoutes.order(urls))
+    private suspend fun resolveSources(item: CardItem, afterSourceId: String? = null): ResolvedSources {
+        val provided = if (afterSourceId == null) {
+            (listOf(item.url) + item.video?.playUrls.orEmpty()).filter(String::isNotBlank).distinct()
+        } else {
+            emptyList()
+        }
+        val resolved = if (provided.isEmpty()) {
+            item.video?.let { playbackData.resolveEpisode(it, afterSourceId) }
+        } else {
+            null
+        }
+        val urls = resolved?.urls ?: provided
+        return ResolvedSources(if (item.live) urls else mediaRoutes.order(urls), sourceId = resolved?.sourceId)
     }
-
-    private suspend fun CardItem.playbackUrls() =
-        (listOf(url) + video?.let { playbackData.resolveEpisode(it) }.orEmpty()).filter { it.isNotBlank() }.distinct()
 
     private suspend fun loadSource(player: AndroidPlayer, bridge: MediaProxy?, live: Boolean, demoResource: Int?): CommandResult {
         if (bridge != null) {

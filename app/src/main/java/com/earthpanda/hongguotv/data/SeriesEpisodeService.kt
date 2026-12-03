@@ -86,7 +86,7 @@ internal class SeriesEpisodeService private constructor(private val baseUrl: Htt
         }
     }
 
-    private fun parsePlaybackBody(body: String, episodeId: String): EpisodeSourceResult {
+    private suspend fun parsePlaybackBody(body: String, episodeId: String): EpisodeSourceResult {
         val payload = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
             ?: return EpisodeSourceResult.Unavailable
         val primary = payload.mediaUrlOrNull()

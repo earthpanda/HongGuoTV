@@ -35,10 +35,8 @@ internal class SeriesPlaybackRepository(private val content: ContentGateway) {
         return Queue(detail, playable.map(SeriesEpisode::video), index)
     }
 
-    suspend fun resolveEpisode(video: ShortVideo): List<String> =
-        video.playUrls.ifEmpty {
-            video.seriesId?.let { content.episodePlayback(it, video.id) }.orEmpty()
-        }
+    suspend fun resolveEpisode(video: ShortVideo, afterSourceId: String? = null): ResolvedEpisodeSource? =
+        video.seriesId?.let { content.episodePlaybackSource(it, video.id, afterSourceId) }
 
     suspend fun resumePosition(video: ShortVideo): Long =
         maxOf(content.localProgress(video.id)?.positionMs ?: 0L, video.remoteProgressMs)

@@ -62,7 +62,8 @@ internal class PlaybackDataViewModel(
         index = selectedIndex
     }
 
-    suspend fun resolveEpisode(video: ShortVideo): List<String> = seriesPlayback.resolveEpisode(video)
+    suspend fun resolveEpisode(video: ShortVideo, afterSourceId: String? = null) =
+        seriesPlayback.resolveEpisode(video, afterSourceId)
 
     fun supportsEpisodeSocial(video: ShortVideo): Boolean = api.supportsEpisodeSocial(video)
 

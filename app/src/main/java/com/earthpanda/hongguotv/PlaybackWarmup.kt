@@ -24,6 +24,7 @@ internal class PlaybackWarmup(
     val urls: List<String>,
     val resolvedAtMs: Long,
     val bridge: MediaProxy,
+    val sourceId: String?,
 ) : Closeable {
     fun isRecent() = SystemClock.elapsedRealtime() - resolvedAtMs < RECENT_PLAYBACK_SOURCE_MS
 

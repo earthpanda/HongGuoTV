@@ -1,24 +1,33 @@
 package com.earthpanda.hongguotv.data
 
 import com.earthpanda.hongguotv.hongguo.HongGuoAppApi
-import kotlinx.coroutines.CancellationException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONException
 
-/** 红果 App 播放模型取流，作为内容服务之后的兜底源。 */
 internal class HongGuoAppEpisodeSource(
     private val appApi: HongGuoAppApi,
+    private val route: HongGuoAppApi.PlaybackRoute,
 ) : EpisodeSource {
-    override val id: String = "hongguo-app"
+    override val id: String = route.id
 
     override suspend fun resolve(episode: EpisodeRef): EpisodeSourceResult {
-        // 兜底源：任何无法解析的情况（ID 不属于 App 命名空间、网络失败等）都视为不可用，
-        // 但不吞掉协程取消。
         val urls = try {
-            appApi.playbackUrls(episode.episodeId)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            return EpisodeSourceResult.Unavailable
+            withContext(Dispatchers.IO) { appApi.playbackUrls(episode.episodeId, route) }
+        } catch (error: HongGuoAppApi.PlaybackHttpException) {
+            return EpisodeSourceResult.Failed("http_${error.status}")
+        } catch (_: HongGuoAppApi.EmptyPlaybackResponse) {
+            return EpisodeSourceResult.Failed("empty_response")
+        } catch (_: SocketTimeoutException) {
+            return EpisodeSourceResult.Failed("timeout")
+        } catch (_: JSONException) {
+            return EpisodeSourceResult.Failed("invalid_json")
+        } catch (error: IOException) {
+            return EpisodeSourceResult.Failed(error.javaClass.simpleName)
         }
-        return if (urls.isEmpty()) EpisodeSourceResult.Unavailable
+        return if (urls.isEmpty()) EpisodeSourceResult.Failed("no_urls")
         else EpisodeSourceResult.Available(urls)
     }
 }

@@ -182,13 +182,17 @@ internal class HongGuoContentGateway(
     override suspend fun danmaku(videoId: String, durationMs: Long) =
         if (videoId.startsWith("demo-")) demo.danmaku(videoId, durationMs) else emptyList()
 
-    override suspend fun episodePlayback(seriesId: String, episodeId: String): List<String> {
-        if (seriesId.startsWith("demo-")) return demo.episodePlayback(seriesId, episodeId)
+    override suspend fun episodePlayback(seriesId: String, episodeId: String): List<String> =
+        episodePlaybackSource(seriesId, episodeId)?.urls.orEmpty()
+
+    override suspend fun episodePlaybackSource(
+        seriesId: String, episodeId: String, afterSourceId: String?,
+    ): ResolvedEpisodeSource? {
+        if (seriesId.startsWith("demo-")) return demo.episodePlaybackSource(seriesId, episodeId, afterSourceId)
         val detail = details.get(seriesId)?.detail ?: seriesDetail(seriesId)
-        if (detail.episodes.none { it.playable && it.video.id == episodeId }) return emptyList()
+        if (detail.episodes.none { it.playable && it.video.id == episodeId }) return null
         val rawId = episodeId.substringAfterLast(':')
-        val resolved = resolver.resolve(EpisodeRef(seriesId, rawId)) ?: return emptyList()
-        return resolved.urls
+        return resolver.resolve(EpisodeRef(seriesId, rawId), afterSourceId)
     }
 
     override suspend fun saveLocalProgress(video: ShortVideo, positionMs: Long, durationMs: Long) {
