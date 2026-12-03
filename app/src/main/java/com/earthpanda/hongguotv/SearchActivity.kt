@@ -28,7 +28,10 @@ class SearchActivity : DesignPointsActivity() {
     private lateinit var binding: ActivitySearchBinding
     private val searchViewModel by lazy {
         ViewModelProvider(this, viewModelFactory {
-            initializer { HomeViewModel((application as HongGuoTvApplication).container.content) }
+            initializer {
+                val container = (application as HongGuoTvApplication).container
+                HomeViewModel(container.content, container.library)
+            }
         })[HomeViewModel::class.java]
     }
     private val adapter = HomeRowAdapter(::openResult)

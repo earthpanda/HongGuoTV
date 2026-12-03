@@ -1,5 +1,8 @@
 package com.earthpanda.hongguotv.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class SeriesSummary(
     val id: String,
     val title: String,

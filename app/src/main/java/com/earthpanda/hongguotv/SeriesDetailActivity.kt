@@ -1,5 +1,6 @@
 package com.earthpanda.hongguotv
 
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -28,17 +29,20 @@ class SeriesDetailActivity : DesignPointsActivity() {
         const val EXTRA_SERIES_ID = "series_id"
         const val EXTRA_EPISODE_ID = "episode_id"
         private const val FOCUSED_EPISODE = "focused_episode"
+        private const val EXTRA_FROM_HISTORY = "from_history"
         private const val EPISODE_COLUMNS = 8
         private const val EPISODES_PER_GROUP = 20
 
-        fun intent(context: Context, seriesId: String, episodeId: String? = null) =
+        fun intent(context: Context, seriesId: String, episodeId: String? = null, fromHistory: Boolean = false) =
             Intent(context, SeriesDetailActivity::class.java)
                 .putExtra(EXTRA_SERIES_ID, seriesId)
                 .putExtra(EXTRA_EPISODE_ID, episodeId)
+                .putExtra(EXTRA_FROM_HISTORY, fromHistory)
     }
 
     private lateinit var binding: ActivitySeriesDetailBinding
     private val content get() = (application as HongGuoTvApplication).container.content
+    private val library get() = (application as HongGuoTvApplication).container.library
     private var detail: SeriesDetail? = null
     private var episodes = emptyList<SeriesEpisode>()
     private var primaryAction: SeriesStart? = null
@@ -77,6 +81,12 @@ class SeriesDetailActivity : DesignPointsActivity() {
             itemAnimator = null
         }
         binding.seriesPlay.setOnClickListener { primaryAction?.episode?.let { play(it, fromEpisode = false) } }
+        binding.seriesFavorite.setOnClickListener {
+            val series = detail?.summary ?: return@setOnClickListener
+            library.setFavorite(series, !library.isFavorite(series.id))
+            renderFavorite()
+        }
+        binding.seriesRemoveHistory.setOnClickListener { confirmHistoryRemoval(seriesId) }
         binding.seriesRetry.setOnClickListener { loadSeries(seriesId) }
         loadSeries(seriesId)
     }
@@ -91,15 +101,15 @@ class SeriesDetailActivity : DesignPointsActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (::binding.isInitialized && binding.seriesPlay.hasFocus() && event.action == KeyEvent.ACTION_DOWN &&
+        if (::binding.isInitialized && binding.seriesActions.hasFocus() && event.action == KeyEvent.ACTION_DOWN &&
             event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.repeatCount == 0
         ) {
             if (binding.seriesGroups.isVisible && binding.seriesGroups.getChildAt(activeGroup).requestFocus()) {
                 return true
             }
-            val position = episodes.indexOfFirst { it.video.id == primaryAction?.episode?.video?.id }
-            if (position >= 0) {
-                focusEpisode(position)
+            if (episodes.isNotEmpty()) {
+                val position = episodes.indexOfFirst { it.video.id == primaryAction?.episode?.video?.id }
+                focusEpisode(position.coerceAtLeast(0))
                 return true
             }
         }
@@ -129,6 +139,8 @@ class SeriesDetailActivity : DesignPointsActivity() {
             binding.seriesCount.text = getString(R.string.series_episode_count, loaded.summary.episodeCount)
             CardImageLoader.loadCover(binding.seriesCover, loaded.summary.coverUrl)
             binding.seriesHeader.isVisible = true
+            binding.seriesRemoveHistory.isVisible = intent.getBooleanExtra(EXTRA_FROM_HISTORY, false)
+            renderFavorite()
             binding.seriesEpisodes.isVisible = episodes.isNotEmpty()
             setupGroups()
             binding.seriesStatus.isVisible = episodes.none { it.playable }
@@ -136,6 +148,25 @@ class SeriesDetailActivity : DesignPointsActivity() {
             updatePrimaryAction()
             restoreFocus()
         }
+    }
+
+    private fun renderFavorite() {
+        val series = detail?.summary ?: return
+        binding.seriesFavorite.setText(
+            if (library.isFavorite(series.id)) R.string.library_unfavorite else R.string.library_favorite,
+        )
+    }
+
+    private fun confirmHistoryRemoval(seriesId: String) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.library_remove_history)
+            .setMessage(R.string.library_remove_history_hint)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.library_remove) { _, _ ->
+                library.removeHistory(seriesId)
+                finish()
+            }
+            .show()
     }
 
     private suspend fun updatePrimaryAction() {
@@ -162,6 +193,7 @@ class SeriesDetailActivity : DesignPointsActivity() {
         } else {
             displayGroup(0)
             if (binding.seriesPlay.isVisible) binding.seriesPlay.requestFocus()
+            else binding.seriesFavorite.requestFocus()
         }
     }
 
@@ -181,7 +213,7 @@ class SeriesDetailActivity : DesignPointsActivity() {
             val tab = layoutInflater.inflate(R.layout.item_series_group, binding.seriesGroups, false) as TextView
             tab.id = View.generateViewId()
             tab.text = getString(R.string.series_group_label, group.first().number, group.last().number)
-            tab.nextFocusUpId = R.id.series_play
+            tab.nextFocusUpId = if (episodes.any { it.playable }) R.id.series_play else R.id.series_favorite
             tab.setOnFocusChangeListener { _, focused ->
                 if (focused && activeGroup != index) displayGroup(index)
             }
@@ -197,7 +229,11 @@ class SeriesDetailActivity : DesignPointsActivity() {
         }
         val start = group * EPISODES_PER_GROUP
         val displayed = episodes.drop(start).take(EPISODES_PER_GROUP)
-        val focusUp = if (binding.seriesGroups.isVisible) binding.seriesGroups.getChildAt(group).id else R.id.series_play
+        val focusUp = when {
+            binding.seriesGroups.isVisible -> binding.seriesGroups.getChildAt(group).id
+            binding.seriesPlay.isVisible -> R.id.series_play
+            else -> R.id.series_favorite
+        }
         binding.seriesEpisodes.adapter = EpisodeAdapter(displayed, focusUp, currentEpisode, progress.keys) {
             play(it, fromEpisode = true)
         }

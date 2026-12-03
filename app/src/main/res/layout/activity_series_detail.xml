@@ -59,11 +59,31 @@
                 android:textColor="@color/lantern_home_foreground"
                 android:textSize="26pt" />
 
-            <TextView
-                android:id="@+id/series_play"
-                style="@style/LanternHomeTab"
+            <LinearLayout
+                android:id="@+id/series_actions"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="22pt"
-                android:visibility="gone" />
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/series_play"
+                    style="@style/LanternHomeTab"
+                    android:layout_marginEnd="18pt"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/series_favorite"
+                    style="@style/LanternHomeTab"
+                    android:text="@string/library_favorite" />
+
+                <TextView
+                    android:id="@+id/series_remove_history"
+                    style="@style/LanternHomeTab"
+                    android:layout_marginStart="18pt"
+                    android:text="@string/library_remove_history"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 

@@ -4,11 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.earthpanda.hongguotv.contract.ContentGateway
 import com.earthpanda.hongguotv.data.INITIAL_FEED_PAGES
+import com.earthpanda.hongguotv.data.LocalLibrary
 import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.data.nextPageOffset
-import com.earthpanda.hongguotv.model.UserProfile
-import com.earthpanda.hongguotv.contract.SessionExpiredException
 import com.earthpanda.hongguotv.contract.FeedRequestTimeoutException
 import java.util.logging.Logger
 import kotlinx.coroutines.CancellationException
@@ -16,9 +15,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,13 +25,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal enum class HomeSection {
-    RECOMMEND, SEARCH, SERIES, FAVORITES, HISTORY, WORKS, LIKED;
+    RECOMMEND, SEARCH, SERIES, FAVORITES, HISTORY;
 
     val isBrowseFeed get() = this == RECOMMEND || this == SERIES
 
-    companion object {
-        val accountSections = listOf(FAVORITES, HISTORY)
-    }
+    val isLibrary get() = this == FAVORITES || this == HISTORY
 }
 
 internal data class HomePageState(
@@ -44,24 +38,15 @@ internal data class HomePageState(
     val loading: Boolean = false,
     val hasMore: Boolean = true,
     val error: String? = null,
-    val loginExpired: Boolean = false,
     val noNewCards: Boolean = false,
     val keyword: String = "",
     val requestTimedOut: Boolean = false,
     val searchVerificationRequired: Boolean = false,
 )
 
-internal sealed interface HomeProfileState {
-    data object Idle : HomeProfileState
-    data object Loading : HomeProfileState
-    data object SignIn : HomeProfileState
-    data object SessionExpired : HomeProfileState
-    data object Failed : HomeProfileState
-    data class Ready(val profile: UserProfile, val sections: Set<HomeSection>) : HomeProfileState
-}
-
 internal class HomeViewModel(
     private val api: ContentGateway,
+    private val library: LocalLibrary,
     private val mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private class SearchVerificationRequired : Exception()
@@ -74,7 +59,6 @@ internal class HomeViewModel(
     private class Page(
         val section: HomeSection,
         val keyword: String,
-        var accountUid: String,
     ) {
         var state = HomePageState(section, keyword = keyword)
         var remainingInitialPages = if (section.isBrowseFeed) INITIAL_FEED_PAGES else 1
@@ -97,68 +81,20 @@ internal class HomeViewModel(
     )
 
     private val cachedFeeds = mutableMapOf<HomeSection, Page>()
-    private val accountPages = mutableMapOf<HomeSection, Page>()
     private val mutableState = MutableStateFlow(HomePageState())
     val state = mutableState.asStateFlow()
-    private val mutableProfile = MutableStateFlow<HomeProfileState>(HomeProfileState.Idle)
-    val profile = mutableProfile.asStateFlow()
     private val requestMutex = Mutex()
     private var page: Page? = null
     private var seriesPrefetch: Page? = null
-    private var profileJob: Job? = null
-
-    fun refreshProfile() {
-        if (profileJob?.isActive == true) return
-        mutableProfile.value = HomeProfileState.Loading
-        profileJob = viewModelScope.launch {
-            try {
-                mutableProfile.value = if (api.hasSession()) {
-                    val user = requestMutex.withLock { api.selfProfile() }
-                    val available = loadAccountSections(user.secUid)
-                    accountPages.clear()
-                    available.associateByTo(accountPages) { it.section }
-                    HomeProfileState.Ready(user, accountPages.keys.toSet())
-                } else HomeProfileState.SignIn
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SessionExpiredException) {
-                mutableProfile.value = HomeProfileState.SessionExpired
-            } catch (_: Exception) {
-                mutableProfile.value = HomeProfileState.Failed
+    fun show(section: HomeSection, keyword: String = "") {
+        if (section.isLibrary) {
+            page?.let {
+                stopLoading(it)
+                page = null
             }
+            refreshLibrary(section)
+            return
         }
-    }
-
-    fun clearProfile() {
-        profileJob?.cancel()
-        accountPages.clear()
-        mutableProfile.value = HomeProfileState.Idle
-    }
-
-    private suspend fun loadAccountSections(accountUid: String): List<Page> = coroutineScope {
-        HomeSection.accountSections.map { section ->
-            async {
-                val tab = Page(section, keyword = "", accountUid)
-                if (section == HomeSection.LIKED) return@async tab
-                try {
-                    val result = fetch(tab)
-                    tab.cursor = result.cursor
-                    val hasMore = result.hasMore && result.cursor > 0
-                    tab.remainingInitialPages = if (result.cards.isEmpty() && hasMore) 1 else 0
-                    tab.state = tab.state.copy(cards = result.cards, hasMore = hasMore)
-                    tab
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (expired: SessionExpiredException) {
-                    throw expired
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }.awaitAll().filterNotNull()
-    }
-
-    fun show(section: HomeSection, keyword: String = "", accountUid: String = "") {
         if (section.isBrowseFeed && page?.section == section) {
             retryEmptyFeed()
             return
@@ -174,9 +110,8 @@ internal class HomeViewModel(
             seriesPrefetch = null
         }
         val next = when {
-            section.isBrowseFeed -> cachedFeeds.getOrPut(section) { Page(section, keyword, accountUid) }
-            section in HomeSection.accountSections -> accountPages[section] ?: Page(section, keyword, accountUid)
-            else -> Page(section, keyword, accountUid)
+            section.isBrowseFeed -> cachedFeeds.getOrPut(section) { Page(section, keyword) }
+            else -> Page(section, keyword)
         }
         val previous = page
         page = next
@@ -187,15 +122,18 @@ internal class HomeViewModel(
         }
     }
 
-    fun pauseList() {
-        discardSeriesPrefetch()
-        page?.let(::stopLoading)
-        page = null
+    fun refreshLibrary(section: HomeSection) {
+        val cards = when (section) {
+            HomeSection.HISTORY -> library.continueWatching().map { cardForSeries(it.series).copy(watching = it) }
+            HomeSection.FAVORITES -> library.favorites().map(::cardForSeries)
+            else -> return
+        }
+        mutableState.value = HomePageState(section, cards = cards, hasMore = false)
     }
 
     fun prefetchSeries() {
         if (cachedFeeds.containsKey(HomeSection.SERIES)) return
-        val series = Page(HomeSection.SERIES, keyword = "", accountUid = "")
+        val series = Page(HomeSection.SERIES, keyword = "")
         cachedFeeds[HomeSection.SERIES] = series
         seriesPrefetch = series
         load(series, series.remainingInitialPages, SERIES_PREFETCH_DELAY_MS)
@@ -244,7 +182,7 @@ internal class HomeViewModel(
     }
 
     private fun load(active: Page, count: Int, delayMs: Long = 0) {
-        update(active, active.state.copy(loading = true, error = null, loginExpired = false,
+        update(active, active.state.copy(loading = true, error = null,
             noNewCards = false, requestTimedOut = false))
         active.loadJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -297,7 +235,6 @@ internal class HomeViewModel(
                 active.pendingEndIndex = null
                 update(active, active.state.copy(loading = false,
                     error = error.message ?: "网络或平台暂不可用",
-                    loginExpired = error is SessionExpiredException,
                     requestTimedOut = error is FeedRequestTimeoutException))
             }
         }.also { it.start() }
@@ -339,21 +276,6 @@ internal class HomeViewModel(
             val hasMore = response.hasMore && response.cursor > page.cursor
             Result(response.series.map(::cardForSeries), hasMore, response.cursor, response.searchId, response.backtrace)
         }
-        else -> {
-            check(api.hasSession()) { "请先登录" }
-            val response = when (page.section) {
-                HomeSection.FAVORITES -> api.favorites(page.cursor)
-                HomeSection.HISTORY -> api.history(page.cursor)
-                HomeSection.WORKS -> api.authorVideos(accountUid(page), page.cursor)
-                HomeSection.LIKED -> api.selfLikedVideos(accountUid(page), page.cursor)
-                else -> error("页面不可用")
-            }
-            Result(response.videos.mapNotNull(::cardForVideo), response.hasMore, response.cursor)
-        }
-    }
-
-    private suspend fun accountUid(page: Page): String {
-        if (page.accountUid.isBlank()) page.accountUid = api.selfProfile().secUid
-        return page.accountUid
+        HomeSection.FAVORITES, HomeSection.HISTORY -> error("本机片单直接从本机存储加载")
     }
 }

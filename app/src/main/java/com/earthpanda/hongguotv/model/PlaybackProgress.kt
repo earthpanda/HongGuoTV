@@ -1,5 +1,7 @@
 package com.earthpanda.hongguotv.model
 
+import kotlinx.serialization.Serializable
+
 data class PlaybackProgress(
     val positionMs: Long,
     val durationMs: Long,
@@ -16,4 +18,8 @@ data class PlaybackProgress(
 data class PlaybackHistoryEntry(
     val video: ShortVideo,
     val progress: PlaybackProgress,
+    val series: HistorySeries? = null,
 )
+
+@Serializable
+data class HistorySeries(val summary: SeriesSummary, val episodeNumber: Int)

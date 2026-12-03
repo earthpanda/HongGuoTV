@@ -1,6 +1,7 @@
 package com.earthpanda.hongguotv.data
 
 import android.content.Context
+import com.earthpanda.hongguotv.model.HistorySeries
 import com.earthpanda.hongguotv.model.PlaybackHistoryEntry
 import com.earthpanda.hongguotv.model.PlaybackProgress
 import com.earthpanda.hongguotv.model.ShortVideo
@@ -17,7 +18,7 @@ class PlaybackProgressStore(context: Context) {
     private val lock = Any()
     private var records: MutableMap<String, StoredProgress>? = null
 
-    fun save(video: ShortVideo, positionMs: Long, durationMs: Long) {
+    fun save(video: ShortVideo, positionMs: Long, durationMs: Long, series: HistorySeries? = null) {
         if (video.id.isBlank()) return
         synchronized(lock) {
             val now = System.currentTimeMillis()
@@ -32,6 +33,7 @@ class PlaybackProgressStore(context: Context) {
                 durationMs = resolvedDuration,
                 updatedAtMs = now,
                 video = StoredVideo.from(video),
+                series = series ?: previous?.series,
             )
             persist(all)
         }
@@ -53,7 +55,7 @@ class PlaybackProgressStore(context: Context) {
         }
     }
 
-    fun history(limit: Int = HISTORY_RECORDS): List<PlaybackHistoryEntry> {
+    internal fun history(): List<PlaybackHistoryEntry> {
         synchronized(lock) {
             return loadRecords()
                 .values
@@ -67,12 +69,24 @@ class PlaybackProgressStore(context: Context) {
                                 durationMs = stored.durationMs,
                                 updatedAtMs = stored.updatedAtMs,
                             ),
+                            series = stored.series,
                         )
                     }
                 }
                 .sortedByDescending { it.progress.updatedAtMs }
-                .take(limit.coerceIn(1, HISTORY_RECORDS))
                 .toList()
+        }
+    }
+
+    internal fun removeHistory(seriesId: String, legacySeriesId: (ShortVideo) -> String?) {
+        synchronized(lock) {
+            val all = loadRecords()
+            val changed = all.values.removeAll { record ->
+                val storedSeriesId = record.series?.summary?.id ?: record.video?.seriesId
+                val resolvedId = storedSeriesId ?: record.video?.toShortVideo()?.let(legacySeriesId)
+                resolvedId == seriesId
+            }
+            if (changed) persist(all)
         }
     }
 
@@ -112,6 +126,7 @@ class PlaybackProgressStore(context: Context) {
         val durationMs: Long,
         val updatedAtMs: Long,
         val video: StoredVideo? = null,
+        val series: HistorySeries? = null,
     )
 
     @Serializable
@@ -185,6 +200,5 @@ class PlaybackProgressStore(context: Context) {
     private companion object {
         const val KEY_PROGRESS = "progress"
         const val MAX_RECORDS = 400
-        const val HISTORY_RECORDS = 100
     }
 }

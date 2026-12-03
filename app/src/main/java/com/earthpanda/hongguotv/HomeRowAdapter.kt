@@ -31,10 +31,16 @@ internal class HomeRowAdapter(
     private var latest = emptyList<CardItem>()
     private val precreatedCards = ArrayDeque<Card>()
 
-    fun submit(items: List<CardItem>) {
-        if (latest == items) return
+    fun submit(items: List<CardItem>, onCommitted: (() -> Unit)? = null) {
+        if (latest == items && onCommitted == null) return
         latest = items.toList()
-        differ.submitList(latest.chunked(VIDEO_GRID_COLUMNS).mapIndexed { index, cards -> Row(index, cards) })
+        val rows = latest.chunked(VIDEO_GRID_COLUMNS).mapIndexed { index, cards -> Row(index, cards) }
+        if (onCommitted != null && differ.currentList == rows) {
+            differ.submitList(rows)
+            onCommitted()
+        } else {
+            differ.submitList(rows) { onCommitted?.invoke() }
+        }
     }
 
     internal class Card(
@@ -78,7 +84,20 @@ internal class HomeRowAdapter(
             val item = boundItem ?: return false
             if (!detailsPending) return false
             detailsPending = false
-            val label = item.series?.episodeCount?.takeIf { it > 0 }?.let {
+            val label = item.watching?.let { entry ->
+                val progress = entry.progress
+                when {
+                    progress.durationMs > 0 && progress.positionMs >= progress.durationMs ->
+                        root.context.getString(R.string.library_episode_completed, entry.episodeNumber)
+                    progress.durationMs > 0 -> root.context.getString(
+                        R.string.library_episode_progress,
+                        entry.episodeNumber,
+                        formatVideoDuration(progress.positionMs),
+                        formatVideoDuration(progress.durationMs),
+                    )
+                    else -> root.context.getString(R.string.series_episode_label, entry.episodeNumber)
+                }
+            } ?: item.series?.episodeCount?.takeIf { it > 0 }?.let {
                 root.context.getString(R.string.series_episode_count, it)
             } ?: item.video?.durationMs?.takeIf { it > 0 }?.let(::formatVideoDuration)
             tile.setDurationText(label)
