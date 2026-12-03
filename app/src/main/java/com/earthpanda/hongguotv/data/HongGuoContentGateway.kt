@@ -32,6 +32,7 @@ internal class HongGuoContentGateway(
     private val progress: PlaybackProgressStore,
     private val episodeService: SeriesEpisodeService?,
     private val appApi: HongGuoAppApi,
+    private val resolver: EpisodeSourceResolver,
 ) : ContentGateway by demo {
     private data class SearchResults(val query: String, val series: List<SeriesSummary>)
     private data class CachedDetail(val detail: SeriesDetail, val expiresAt: Long)
@@ -139,7 +140,7 @@ internal class HongGuoContentGateway(
                         authorName = "",
                         authorSecUid = "",
                         authorAvatarUrl = null,
-                        playUrls = listOfNotNull(episode.mediaUrl),
+                        playUrls = emptyList(),
                         coverUrl = series.coverUrl,
                         durationMs = 0,
                         likeCount = 0,
@@ -186,8 +187,8 @@ internal class HongGuoContentGateway(
         val detail = details.get(seriesId)?.detail ?: seriesDetail(seriesId)
         if (detail.episodes.none { it.playable && it.video.id == episodeId }) return emptyList()
         val rawId = episodeId.substringAfterLast(':')
-        episodeService?.let { return listOf(it.mediaUrl(rawId)) }
-        return withContext(Dispatchers.IO) { appApi.playbackUrls(rawId) }
+        val resolved = resolver.resolve(EpisodeRef(seriesId, rawId)) ?: return emptyList()
+        return resolved.urls
     }
 
     override suspend fun saveLocalProgress(video: ShortVideo, positionMs: Long, durationMs: Long) {

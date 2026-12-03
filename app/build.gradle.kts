@@ -8,6 +8,10 @@ val episodeServiceUrl = providers.gradleProperty("episodeServiceUrl").orElse("")
 require(episodeServiceUrl.none { it.isISOControl() || it == '"' || it == '\\' }) {
     "episodeServiceUrl must be a URL"
 }
+val primaryEpisodeServiceUrl = providers.gradleProperty("primaryEpisodeServiceUrl").orElse("").get().trim()
+require(primaryEpisodeServiceUrl.none { it.isISOControl() || it == '"' || it == '\\' }) {
+    "primaryEpisodeServiceUrl must be a URL"
+}
 
 android {
     namespace = "com.earthpanda.hongguotv"
@@ -21,6 +25,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "EPISODE_SERVICE_URL", "\"$episodeServiceUrl\"")
+        buildConfigField("String", "PRIMARY_EPISODE_SERVICE_URL", "\"$primaryEpisodeServiceUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
