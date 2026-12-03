@@ -25,6 +25,10 @@ import com.earthpanda.hongguotv.model.VideoCollection
 import kotlinx.coroutines.launch
 
 class AuthorActivity : DesignPointsActivity() {
+    private companion object {
+        const val COLLECTION_COLUMNS = 5
+    }
+
     private lateinit var binding: ActivityAuthorBinding
     private lateinit var viewModel: AuthorViewModel
     private lateinit var loadingIndicator: PageLoadingIndicator
@@ -43,7 +47,8 @@ class AuthorActivity : DesignPointsActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && grid.hasFocus()) {
                 val position = grid.findFocus()?.let { grid.findContainingViewHolder(it)?.bindingAdapterPosition }
                 if (position != null && position >= 0) {
-                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && position < VIDEO_GRID_COLUMNS) {
+                    val columns = if (renderedSection == AuthorSection.COLLECTIONS) COLLECTION_COLUMNS else VIDEO_GRID_COLUMNS
+                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && position < columns) {
                         if (event.repeatCount == 0) {
                             focusSelectedTab()
                             grid.cancelContentGridKey()
@@ -178,6 +183,13 @@ class AuthorActivity : DesignPointsActivity() {
         renderedSection = state.section
         binding.works.isSelected = state.section == AuthorSection.WORKS
         binding.collections.isSelected = !binding.works.isSelected
+        if (sectionChanged) {
+            if (collections) {
+                binding.list.setContentGridColumns(rows = false, columns = COLLECTION_COLUMNS, widthPt = 334.4f, gapPt = 28f)
+            } else {
+                binding.list.setContentGridColumns(rows = false)
+            }
+        }
         if (binding.list.adapter !== adapter) binding.list.adapter = adapter
         if (collections) collectionAdapter.submitList(state.collections) else videoAdapter.submit(state.videos)
         if (sectionChanged) {

@@ -24,7 +24,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.earthpanda.hongguotv.data.ContinueWatchingEntry
 import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.databinding.ActivityLanternBinding
-import com.earthpanda.hongguotv.databinding.ItemVideoCardBinding
 import com.earthpanda.hongguotv.databinding.ItemAccountVideoBinding
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -580,8 +579,6 @@ internal fun cardForVideo(video: ShortVideo): CardItem? {
 internal fun cardForSeries(series: SeriesSummary) =
     CardItem(series.id, series.title, "", series.coverUrl, series = series)
 
-internal const val VIDEO_GRID_COLUMNS = 5
-
 private val CARD_DIFF = object : DiffUtil.ItemCallback<CardItem>() {
     override fun areItemsTheSame(oldItem: CardItem, newItem: CardItem) =
         oldItem.id == newItem.id && (oldItem.liveRoom != null) == (newItem.liveRoom != null)
@@ -596,25 +593,23 @@ internal class VideoAdapter(private val onClick: (Int) -> Unit) : RecyclerView.A
         latest = items.toList()
         differ.submitList(latest)
     }
-    class Holder(val binding: ItemVideoCardBinding) : RecyclerView.ViewHolder(binding.root), CardCoverHolder {
-        val cover = CardCoverState(binding.cover)
-        override fun loadPendingCover() = cover.load()
+    class Holder(val card: HomeRowAdapter.Card) : RecyclerView.ViewHolder(card.root), CardCoverHolder {
+        override fun loadPendingCover() = card.loadPendingContent()
     }
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
-        Holder(ItemVideoCardBinding.inflate(LayoutInflater.from(parent.context), parent, false)).also { holder ->
-            configureCardFocus(holder.binding.root, holder.binding.tile)
-        }
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+        val card = HomeRowAdapter.createCard(parent)
+        card.root.layoutParams = RecyclerView.LayoutParams(
+            parent.resources.designPoints(VIDEO_CARD_WIDTH_PT),
+            parent.resources.designPoints(VIDEO_CARD_HEIGHT_PT),
+        )
+        return Holder(card)
+    }
     override fun getItemCount() = differ.currentList.size
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = differ.currentList[position]
-        holder.binding.title.text = item.title.ifBlank { "视频" }
-        val duration = item.video?.durationMs?.takeIf { it > 0 }
-        holder.binding.tile.setDuration(duration)
-        holder.cover.prepare(item.cover)
+        holder.card.bind(item)
         scheduleAttachedCover(holder)
-        applyCardFocus(holder.binding.tile, holder.binding.root.hasFocus(), animate = false)
-        holder.binding.root.contentDescription = listOfNotNull(item.title.takeIf { it.isNotBlank() }, item.author.takeIf { it.isNotBlank() }, duration?.let(::formatVideoDuration)).joinToString("，")
-        holder.binding.root.setOnClickListener {
+        holder.itemView.setOnClickListener {
             val index = holder.bindingAdapterPosition
             val shown = differ.currentList.getOrNull(index)
             val current = latest.getOrNull(index)
@@ -622,13 +617,12 @@ internal class VideoAdapter(private val onClick: (Int) -> Unit) : RecyclerView.A
         }
     }
     override fun onViewRecycled(holder: Holder) {
-        holder.cover.clear()
-        applyCardFocus(holder.binding.tile, focused = false, animate = false)
+        holder.card.recycle()
         super.onViewRecycled(holder)
     }
     override fun onFailedToRecycleView(holder: Holder): Boolean {
-        holder.binding.tile.animate().cancel()
-        return !holder.binding.root.hasTransientState()
+        holder.card.tile.animate().cancel()
+        return !holder.itemView.hasTransientState()
     }
 }
 

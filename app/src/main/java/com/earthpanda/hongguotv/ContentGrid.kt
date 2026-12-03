@@ -6,15 +6,8 @@ import androidx.recyclerview.widget.RecyclerView
 import android.view.View
 import android.view.KeyEvent
 
-/** Use one layout-manager slot per row when the adapter groups the cards. */
 internal fun VerticalGridView.configureContentGrid(rows: Boolean = false, ranking: Boolean = false) {
-    val gap = resources.designPoints(if (ranking) RANKING_CARD_GAP_PT else 28f)
-    setNumColumns(if (rows) 1 else VIDEO_GRID_COLUMNS)
-    val columns = if (ranking) RANKING_GRID_COLUMNS else VIDEO_GRID_COLUMNS
-    val cardWidth = resources.designPoints(if (ranking) RANKING_CARD_WIDTH_PT else 334.4f)
-    setColumnWidth(if (rows) cardWidth * columns + gap * (columns - 1) else cardWidth)
-    setHorizontalSpacing(gap)
-    setVerticalSpacing(gap)
+    setContentGridColumns(rows)
     val edge = resources.getDimensionPixelSize(R.dimen.lantern_content_grid_inset)
     setPadding(edge, resources.designPoints(if (ranking) 20f else 12f), edge, resources.designPoints(12f))
     clipChildren = false
@@ -109,6 +102,21 @@ internal fun VerticalGridView.configureContentGrid(rows: Boolean = false, rankin
 
 internal fun VerticalGridView.requestCardPrewarm() {
     (getTag(R.id.content_grid_prewarm) as? Runnable)?.run()
+}
+
+/** Use one layout-manager slot per row when the adapter groups the cards. */
+internal fun VerticalGridView.setContentGridColumns(
+    rows: Boolean,
+    columns: Int = VIDEO_GRID_COLUMNS,
+    widthPt: Float = VIDEO_CARD_WIDTH_PT,
+    gapPt: Float = VIDEO_CARD_GAP_PT,
+) {
+    val gap = resources.designPoints(gapPt)
+    val cardWidth = resources.designPoints(widthPt)
+    setNumColumns(if (rows) 1 else columns)
+    setColumnWidth(if (rows) cardWidth * columns + gap * (columns - 1) else cardWidth)
+    setHorizontalSpacing(gap)
+    setVerticalSpacing(gap)
 }
 
 internal fun View.contentGridScrollBehavior(): TvGridScrollBehavior? {

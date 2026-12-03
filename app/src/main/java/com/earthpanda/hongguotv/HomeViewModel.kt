@@ -34,7 +34,7 @@ internal enum class HomeSection(val type: SeriesType? = null, val board: Ranking
 
     val isLibrary get() = this == FAVORITES || this == HISTORY
     val isRanking get() = board != null
-    val columns get() = if (isRanking) RANKING_GRID_COLUMNS else VIDEO_GRID_COLUMNS
+    val columns get() = VIDEO_GRID_COLUMNS
 }
 
 internal data class HomePageState(

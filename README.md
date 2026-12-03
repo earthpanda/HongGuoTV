@@ -1,6 +1,6 @@
 # 红果TV
 
-Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。首页沿用其五列卡片、遥控器焦点和滚动交互。
+Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。剧单使用每行七张的竖版海报卡片。
 
 推荐、分类和榜单读取红果官网剧单，搜索覆盖已加载的剧名。推荐在首页直接播放，分类、榜单和搜索卡片进入详情。「我的」提供本机接着看和剧级收藏。正片播放使用单独的内容服务。
 
