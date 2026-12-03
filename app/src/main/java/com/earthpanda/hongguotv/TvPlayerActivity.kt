@@ -497,11 +497,11 @@ internal class TvPlayer(
         suspendedPosition = null
         job = lifecycleScope.launch {
             var searchingForPicture = false
+            var unavailableMessage: String? = null
             try {
                 if (previousStop != null && kotlinx.coroutines.withTimeoutOrNull(4_000) { previousStop.completion.await() } != true) {
                     binding.status.text = "播放器仍在释放，请稍后重试"
                     setControls(true)
-            var unavailableMessage: String? = null
                     return@launch
                 }
                 if (stopWait === previousStop) stopWait = null
@@ -725,10 +725,6 @@ internal class TvPlayer(
                 unavailableMessage = e.message ?: "播放失败"
             }
             finally { if (proxy !== preparedBridge) preparedBridge?.close() }
-        }
-    }
-
-    private fun scheduleNextWarmup(generation: Long) {
             unavailableMessage?.let { message ->
                 yield()
                 handleUnavailable(message)
@@ -748,9 +744,13 @@ internal class TvPlayer(
                 changeVideo(1)
                 return
             }
-        warmupJob?.cancel()
+        }
         binding.status.text = message
         if (playbackForeground) setControls(true)
+    }
+
+    private fun scheduleNextWarmup(generation: Long) {
+        warmupJob?.cancel()
         warmupJob = lifecycleScope.launch {
             // Prepare the next prefix in parallel with the current video's startup.
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }

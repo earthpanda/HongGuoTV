@@ -65,7 +65,7 @@ class LanternActivity : DesignPointsActivity() {
             }
         })[HomeViewModel::class.java]
     }
-    private var section = Section.RECOMMEND
+    private var section = Section.SHORT
     private var librarySection = Section.HISTORY
     private var rankingSection = Section.RANKING
     private var tabLoadJob: Job? = null
@@ -153,7 +153,7 @@ class LanternActivity : DesignPointsActivity() {
                         return true
                     }
                 }
-                if (!up && row >= 0 && row + 1 == grid.adapter?.itemCount) requestMoreFromList(row)
+                if (!up && row >= 0 && row + 1 == grid.adapter?.itemCount) requestMoreFromList(row, userRequested = true)
             }
         }
         return super.dispatchKeyEvent(event)
@@ -314,9 +314,10 @@ class LanternActivity : DesignPointsActivity() {
                 if (focused) selectLibraryTab(target)
             }
         }
-        binding.recommend.requestFocus()
+        binding.realDrama.requestFocus()
         binding.mine.setOnFocusChangeListener { _, focused -> if (focused) selectLibrary() }
-        scheduleTabLoad()
+        renderTabSelection()
+        load()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 homeViewModel.state.collect { renderPage(it) }
@@ -507,7 +508,7 @@ class LanternActivity : DesignPointsActivity() {
             }
 
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                if (recyclerView !== activeGrid || dy <= 0 || !section.isBrowseFeed) return
+                if (recyclerView !== activeGrid || dy < 0 || !section.isBrowseFeed) return
                 val lastRow = (0 until recyclerView.childCount).maxOfOrNull {
                     recyclerView.getChildAdapterPosition(recyclerView.getChildAt(it))
                 } ?: return
@@ -516,7 +517,7 @@ class LanternActivity : DesignPointsActivity() {
         })
     }
 
-    private fun requestMoreFromList(lastRow: Int) {
+    private fun requestMoreFromList(lastRow: Int, userRequested: Boolean = false) {
         if (tabLoadJob != null) return
         val page = homeViewModel.state.value
         if (page.section != section || page.loading || !page.hasMore || page.cards.isEmpty() || lastRow < 0) return
@@ -524,7 +525,7 @@ class LanternActivity : DesignPointsActivity() {
         val lastCard = ((lastRow + 1) * columns - 1).coerceAtMost(page.cards.lastIndex)
         if (!isNearFeedEnd(page.cards.size, lastCard, columns)) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now < nextAutoLoadMs) return
+        if (!userRequested && (now < nextAutoLoadMs || page.error != null || page.noNewCards)) return
         nextAutoLoadMs = now + 1500
         homeViewModel.requestMore(lastCard)
     }

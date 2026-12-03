@@ -22,39 +22,39 @@ internal fun VerticalGridView.configureContentGrid(rows: Boolean = false, rankin
     }
     setItemViewCacheSize(cacheSize)
     recycledViewPool.setMaxRecycledViews(0, if (rows) 4 else VIDEO_GRID_COLUMNS * 4)
-    setExtraLayoutSpace(resources.designPoints(264f))
+    val coverPrefetchSpace = if (rows && !lowRam) resources.designPoints(VIDEO_CARD_HEIGHT_PT + VIDEO_CARD_GAP_PT) else 0
+    setExtraLayoutSpace(maxOf(coverPrefetchSpace, resources.designPoints(264f)))
     val scrollBehavior = TvGridScrollBehavior(resources.displayMetrics.density)
     setSmoothScrollByBehavior(scrollBehavior)
     setSmoothScrollMaxPendingMoves(3)
     setTag(R.id.content_grid_scroll_behavior, scrollBehavior)
+    fun loadRowCover(margin: Int = 0): Boolean {
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            if (child.bottom <= -margin || child.top >= height + margin) continue
+            if ((getChildViewHolder(child) as? CardCoverHolder)?.loadPendingCover() == true) return true
+        }
+        return false
+    }
     lateinit var loadCovers: Runnable
     loadCovers = Runnable {
         if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) return@Runnable
-        if (scrollBehavior.isHeld) return@Runnable
-        if (scrollBehavior.isRecentlyNavigated) {
-            postDelayed(loadCovers, 120L)
-            return@Runnable
+        if (scrollBehavior.isHeld || scrollState != RecyclerView.SCROLL_STATE_IDLE) return@Runnable
+        val focused = findFocus()?.let(::findContainingViewHolder)
+        if (focused is HomeRowAdapter.Holder) {
+            focused.cards.firstOrNull { it.root.hasFocus() }?.loadPendingContent()
+        } else if (focused is CardCoverHolder) {
+            focused.loadPendingCover()
         }
-        if (scrollState == RecyclerView.SCROLL_STATE_IDLE) {
-            var started = false
-            for (pass in 0..1) {
-                val focused = pass == 0
-                for (i in 0 until childCount) {
-                    val child = getChildAt(i)
-                    if (child.bottom <= 0 || child.top >= height || child.hasFocus() != focused) continue
-                    if ((getChildViewHolder(child) as? CardCoverHolder)?.loadPendingCover() == true) {
-                        started = true
-                        break
-                    }
-                }
-                if (started) break
-            }
-            if (started) postOnAnimation(loadCovers)
+        if (scrollBehavior.isRecentlyNavigated) {
+            postDelayed(loadCovers, 100L)
+        } else if (loadRowCover() || (coverPrefetchSpace > 0 && loadRowCover(coverPrefetchSpace))) {
+            postOnAnimation(loadCovers)
         }
     }
     fun scheduleCovers() {
         removeCallbacks(loadCovers)
-        postDelayed(loadCovers, 100L)
+        postOnAnimation(loadCovers)
     }
     setTag(R.id.content_grid_cover_request, Runnable { scheduleCovers() })
     lateinit var prewarm: Runnable
@@ -72,7 +72,7 @@ internal fun VerticalGridView.configureContentGrid(rows: Boolean = false, rankin
         if (recycledViewPool.getRecycledViewCount(0) < target) {
             if (currentAdapter is HomeRowAdapter) currentAdapter.prewarmStep(this)
             else recycledViewPool.putRecycledView(currentAdapter.createViewHolder(this, 0))
-            postDelayed(prewarm, 120L)
+            postDelayed(prewarm, 50L)
         }
     }
     setTag(R.id.content_grid_prewarm, Runnable {

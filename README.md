@@ -24,7 +24,7 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 
 ## 首页栏目调整
 
-首页依次显示「推荐」「真人剧」「漫剧」「AI剧」「榜单」「我的」「搜索」，首屏默认进入「推荐」。栏目数据组织参考当贝 A3 上试装的 EDwinpzy/HongGuoTV v1.1.30。 [参考版本内容层](https://github.com/EDwinpzy/HongGuoTV/blob/v1.1.30/core/src/main/kotlin/com/hongguotv/core/ContentRepository.kt)
+首页依次显示「推荐」「真人剧」「漫剧」「AI剧」「榜单」「我的」「搜索」，首屏默认进入「真人剧」，焦点落在页签上。栏目数据组织参考当贝 A3 上试装的 EDwinpzy/HongGuoTV v1.1.30。 [参考版本内容层](https://github.com/EDwinpzy/HongGuoTV/blob/v1.1.30/core/src/main/kotlin/com/hongguotv/core/ContentRepository.kt)
 
 | 栏目 | 接口与数据 | 确认键行为 |
 | --- | --- | --- |
