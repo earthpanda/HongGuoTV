@@ -2,11 +2,13 @@ package com.earthpanda.hongguotv
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
@@ -25,6 +27,7 @@ import com.earthpanda.hongguotv.data.ContinueWatchingEntry
 import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.databinding.ActivityLanternBinding
 import com.earthpanda.hongguotv.databinding.ItemAccountVideoBinding
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -69,6 +72,7 @@ class LanternActivity : DesignPointsActivity() {
     private var librarySection = Section.HISTORY
     private var rankingSection = Section.RANKING
     private var tabLoadJob: Job? = null
+    private var historyShortcutJob: Job? = null
     private var nextAutoLoadMs = 0L
     private lateinit var recommendation: RecommendationPlayback
     private val catalogGrids = mutableMapOf<Section, VerticalGridView>()
@@ -347,7 +351,8 @@ class LanternActivity : DesignPointsActivity() {
         binding.realDrama.requestFocus()
         binding.mine.setOnFocusChangeListener { _, focused -> if (focused) selectLibrary() }
         renderTabSelection()
-        load()
+        handleHomeShortcut(intent)
+        if (tabLoadJob == null) load()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 homeViewModel.state.collect { renderPage(it) }
@@ -366,6 +371,7 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     override fun onStop() {
+        historyShortcutJob?.cancel()
         recommendation.releasePlayback()
         super.onStop()
     }
@@ -382,6 +388,8 @@ class LanternActivity : DesignPointsActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        historyShortcutJob?.cancel()
+        if (handleHomeShortcut(intent)) return
         when (intent.getStringExtra("open_tab")) {
             "series", "short" -> binding.realDrama.requestFocus()
             "comic" -> binding.comicDrama.requestFocus()
@@ -393,6 +401,45 @@ class LanternActivity : DesignPointsActivity() {
         }
         intent.removeExtra("open_tab")
     }
+
+    private fun handleHomeShortcut(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        val actionId = intent.getStringExtra(HomeShortcut.ACTION_EXTRA)
+        intent.removeExtra(HomeShortcut.ACTION_EXTRA)
+        when (HomeShortcut.entries.firstOrNull { it.id == actionId }) {
+            HomeShortcut.RECOMMEND -> openShortcutFeed(Section.RECOMMEND)
+            HomeShortcut.SHORT_DRAMA -> openShortcutFeed(Section.SHORT)
+            HomeShortcut.HISTORY -> openLatestHistory()
+            null -> return false
+        }
+        return true
+    }
+
+    private fun openShortcutFeed(target: Section) {
+        selectFeed(target)
+        tabForSection(target).requestFocus()
+    }
+
+    private fun openLatestHistory() {
+        val library = (application as HongGuoTvApplication).container.library
+        historyShortcutJob = lifecycleScope.launch {
+            val latest = try {
+                library.continueWatching().firstOrNull()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("LocalLibrary", "Could not open latest viewing history", error)
+                Toast.makeText(this@LanternActivity, R.string.library_history_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            if (latest == null) {
+                openShortcutFeed(Section.RECOMMEND)
+            } else {
+                startActivity(TvPlayerActivity.seriesIntent(this@LanternActivity, latest.series.id))
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (tabLoadJob == null && section.isLibrary && librarySelection == null) homeViewModel.refreshLibrary(section)

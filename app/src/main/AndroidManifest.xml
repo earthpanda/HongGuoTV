@@ -11,6 +11,10 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <queries>
+        <package android:name="com.gentv.tv" />
+    </queries>
+
     <application
         android:name=".HongGuoTvApplication"
         android:allowBackup="false"
@@ -34,7 +38,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="com.gentv.tv.home.PROTOCOL_MAJOR" android:value="1" />
+            <meta-data android:name="com.gentv.tv.home.CONTENT_SERVICE" android:value=".HongGuoHomeContentService" />
         </activity>
+
+        <service android:name=".HongGuoHomeContentService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.gentv.tv.home.BIND_CONTENT" />
+            </intent-filter>
+        </service>
 
         <activity android:name=".TvPlayerActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".SeriesDetailActivity" android:exported="false" android:screenOrientation="landscape" />
