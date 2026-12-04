@@ -214,7 +214,7 @@ internal class HongGuoHomeCatalog(
         return client.newCall(request).readBody()
     }
 
-    private fun routerData(html: String): JsonObject {
+    internal fun routerData(html: String): JsonObject {
         val payload = ROUTER_DATA.find(html)?.groupValues?.get(1) ?: throw IOException("红果网页数据暂不可用")
         val root = try {
             Json.parseToJsonElement(payload).objectValue()
@@ -245,10 +245,12 @@ internal suspend fun Call.readBody(): String = suspendCancellableCoroutine { con
         override fun onResponse(call: Call, response: Response) {
             continuation.resumeWith(runCatching {
                 response.use {
-                    if (!it.isSuccessful) throw IOException("红果内容请求失败 HTTP ${it.code}")
+                    if (!it.isSuccessful) throw HongGuoWebHttpException(it.code)
                     it.body?.string() ?: throw IOException("红果内容服务返回空响应")
                 }
             })
         }
     })
 }
+
+internal class HongGuoWebHttpException(val status: Int) : IOException("红果内容请求失败 HTTP $status")

@@ -32,9 +32,7 @@ import org.json.JSONException
  */
 internal class HongGuoAppApi(context: Context) {
     enum class PlaybackRoute(val id: String) {
-        SKYDEADPENG("skydeadpeng-player"),
         LVGUO("lvguo-dynamic"),
-        ASTON314("aston314-single"),
         PRELOAD("hongguo-preload"),
         VIDEO_TAB("hongguo-video-tab"),
         SINGLE("hongguo-single"),
@@ -139,15 +137,10 @@ internal class HongGuoAppApi(context: Context) {
         val who = identity()
         currentCoroutineContext().ensureActive()
         val renditions = when (route) {
-            PlaybackRoute.SKYDEADPENG -> multiVideoModel(
-                episodeId, who, "https://$HOST_A/novel/player/multi_video_model/player/v1",
-                scene = "player", deviceLevel = 1,
-            )
             PlaybackRoute.LVGUO -> multiVideoModel(
                 episodeId, who, "https://$HOST_A/novel/player/multi_video_model/default/v1/",
                 scene = "default", deviceLevel = 1, lvguo = true,
             )
-            PlaybackRoute.ASTON314 -> singleVideoModel(episodeId, who, HOST_B)
             PlaybackRoute.PRELOAD -> multiVideoModel(
                 episodeId, who, "https://$PRIMARY_HOST/novel/player/multi_video_model/preload/v1",
                 scene = "preload", deviceLevel = 4,
@@ -155,12 +148,50 @@ internal class HongGuoAppApi(context: Context) {
             PlaybackRoute.VIDEO_TAB -> videoTabModel(episodeId, who)
             PlaybackRoute.SINGLE -> singleVideoModel(episodeId, who, PRIMARY_HOST)
         }
-        return renditions.sortedByDescending { it.quality }.flatMap { rendition ->
+        return mediaUrls(renditions)
+    }
+
+    private fun mediaUrls(renditions: List<Rendition>): List<String> =
+        renditions.sortedByDescending { it.quality }.flatMap { rendition ->
             val urls = (listOf(rendition.url) + rendition.backupUrls)
                 .filter { it.toHttpUrlOrNull()?.let(::safeUpstream) == true }
             rendition.key?.let { key -> urls.forEach { MediaContentKeys.put(it, key) } }
             urls
         }.distinct()
+
+    suspend fun resolveMultiVideo(
+        vid: String,
+        endpoint: String,
+        scene: String,
+        userAgent: String,
+        deviceLevel: Int,
+        parameters: Map<String, String> = emptyMap(),
+    ): List<String> {
+        if (!vid.matches(ID)) return emptyList()
+        val who = identity()
+        currentCoroutineContext().ensureActive()
+        return mediaUrls(multiVideoModel(
+            vid, who, endpoint, scene, deviceLevel, userAgent = userAgent, parameters = parameters,
+        ))
+    }
+
+    suspend fun resolveSingleVideo(vid: String, host: String): List<String> {
+        if (!vid.matches(ID)) return emptyList()
+        val who = identity()
+        currentCoroutineContext().ensureActive()
+        return mediaUrls(singleVideoModel(vid, who, host))
+    }
+
+    suspend fun resolveVideoTab(
+        vid: String,
+        host: String,
+        userAgent: String,
+        parameters: Map<String, String> = emptyMap(),
+    ): List<String> {
+        if (!vid.matches(ID)) return emptyList()
+        val who = identity()
+        currentCoroutineContext().ensureActive()
+        return mediaUrls(videoTabModel(vid, who, host, userAgent, parameters, mobile = true))
     }
 
     private suspend fun multiVideoModel(
@@ -170,9 +201,12 @@ internal class HongGuoAppApi(context: Context) {
         scene: String,
         deviceLevel: Int,
         lvguo: Boolean = false,
+        userAgent: String = System.getProperty("http.agent") ?: "okhttp/4.12.0",
+        parameters: Map<String, String> = emptyMap(),
     ): List<Rendition> {
         val now = System.currentTimeMillis()
-        val values = if (lvguo) lvguoQuery(who) else mobileQuery(who.values) + mapOf("_rticket" to now.toString())
+        val values = if (lvguo) lvguoQuery(who)
+            else mobileQuery(who.values) + mapOf("_rticket" to now.toString()) + parameters
         val root = JSONObject(
             """{"biz_param":{"detail_page_version":0,"device_level":$deviceLevel,"disable_digg_stat":false,""" +
                 """"disable_video_relate_book":false,"need_all_video_definition":true,""" +
@@ -183,11 +217,7 @@ internal class HongGuoAppApi(context: Context) {
         val bytes = root.toString().toByteArray(Charsets.UTF_8).gzip()
         val signed = mobilePlaybackSigner.signPlayback(endpoint, values, bytes, now)
         val request = Request.Builder().url(signed.url)
-            .header("User-Agent", when {
-                lvguo -> LVGUO_UA
-                scene == "player" -> VendorConstants.VIDEO_UA.replace("/71332", "/74532")
-                else -> System.getProperty("http.agent", "okhttp/4.12.0")
-            })
+            .header("User-Agent", if (lvguo) LVGUO_UA else userAgent)
             .header("Accept", "application/json")
             .header("Content-Encoding", "gzip")
             .header("x-ss-stub", md5Hex(bytes))
@@ -252,21 +282,30 @@ internal class HongGuoAppApi(context: Context) {
 
     // --- 旧播放模型回退 ---
 
-    private suspend fun videoTabModel(id: String, who: Identity): List<Rendition> {
+    private suspend fun videoTabModel(
+        id: String,
+        who: Identity,
+        host: String = PRIMARY_HOST,
+        userAgent: String = VendorConstants.PLAYER_UA,
+        parameters: Map<String, String> = emptyMap(),
+        mobile: Boolean = false,
+    ): List<Rendition> {
         val now = System.currentTimeMillis()
-        val profile = playbackProfile(who) + mapOf("_rticket" to now.toString())
+        val profile = (if (mobile) mobileQuery(who.values) else playbackProfile(who)) +
+            mapOf("_rticket" to now.toString())
         val extra = mapOf(
             "video_id" to id, "video_id_type" to "0", "device_level" to "1",
             "need_all_video_definition" to "1", "need_mp4_align" to "0",
             "use_os_player" to "0", "video_platform" to "1024", "source" to "0",
             "from_video_id" to "",
         )
-        val signed = playbackSigner.signPlayback(
-            "https://$PRIMARY_HOST/reading/bookapi/video_tab/multi_video_model/v1/",
-            profile + extra, null, now,
+        val signer = if (mobile) mobilePlaybackSigner else playbackSigner
+        val signed = signer.signPlayback(
+            "https://$host/reading/bookapi/video_tab/multi_video_model/v1/",
+            profile + extra + parameters, null, now,
         )
         val request = Request.Builder().url(signed.url).get()
-            .header("User-Agent", VendorConstants.PLAYER_UA)
+            .header("User-Agent", userAgent)
             .header("Accept", "application/json; charset=utf-8")
             .apply {
                 signed.headers.forEach { (k, v) -> header(k, v) }

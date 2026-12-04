@@ -135,7 +135,7 @@ internal class RecommendationPlayback(
 
     fun releasePlayback() {
         setActive(false)
-        player.releaseEmbeddedSession()
+        player.stopAndReleaseSession()
     }
 
     private fun browse(delta: Int, skipUnavailable: Boolean) {
@@ -178,7 +178,9 @@ internal class RecommendationPlayback(
             playing = true
             status.isVisible = false
             player.start()
-            player.playQueue(listOf(queue.items[queue.index]), 0, browsing = true, detail = queue.detail)
+            player.playQueue(
+                listOf(queue.items[queue.index]), 0, browsing = true, detail = queue.detail,
+            )
         }.also { it.invokeOnCompletion { adjacent?.cancel() } }
         home.requestMore(index)
     }
@@ -202,7 +204,7 @@ internal class RecommendationPlayback(
         adjacentRecommendations.keys.filterNot { it in ids }.forEach { id ->
             adjacentRecommendations.remove(id)?.cancel()
         }
-        for (series in neighbors) {
+        for (series in neighbors.distinctBy { it.id }) {
             adjacentRecommendations.getOrPut(series.id) {
                 activity.lifecycleScope.async { prepareRecommendation(series) }
             }

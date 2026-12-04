@@ -3,6 +3,7 @@ package com.earthpanda.hongguotv
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.earthpanda.hongguotv.contract.ContentGateway
+import com.earthpanda.hongguotv.data.ResolvedEpisodeSource
 import com.earthpanda.hongguotv.data.SeriesPlaybackRepository
 import com.earthpanda.hongguotv.data.appendUniqueFeedItems
 import com.earthpanda.hongguotv.model.LiveRoom
@@ -62,8 +63,12 @@ internal class PlaybackDataViewModel(
         index = selectedIndex
     }
 
-    suspend fun resolveEpisode(video: ShortVideo, afterSourceId: String? = null) =
-        seriesPlayback.resolveEpisode(video, afterSourceId)
+    val preferredEpisodeSourceId get() = api.preferredEpisodeSourceId
+
+    fun confirmEpisodeSource(sourceId: String) = api.confirmEpisodeSource(sourceId)
+
+    suspend fun resolveEpisode(video: ShortVideo, previousSource: ResolvedEpisodeSource? = null) =
+        seriesPlayback.resolveEpisode(video, previousSource)
 
     fun supportsEpisodeSocial(video: ShortVideo): Boolean = api.supportsEpisodeSocial(video)
 

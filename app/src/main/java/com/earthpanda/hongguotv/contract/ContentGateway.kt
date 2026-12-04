@@ -27,8 +27,12 @@ interface ContentGateway {
     suspend fun relatedSeries(detail: SeriesDetail): List<SeriesSummary> = emptyList()
     suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> = emptyList()
     suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>
-    suspend fun episodePlaybackSource(seriesId: String, episodeId: String, afterSourceId: String? = null): ResolvedEpisodeSource? =
-        if (afterSourceId == null) {
+    val preferredEpisodeSourceId: String? get() = null
+    fun confirmEpisodeSource(sourceId: String) = Unit
+    suspend fun episodePlaybackSource(
+        seriesId: String, episodeId: String, previousSource: ResolvedEpisodeSource? = null,
+    ): ResolvedEpisodeSource? =
+        if (previousSource == null) {
             episodePlayback(seriesId, episodeId).takeIf { it.isNotEmpty() }
                 ?.let { ResolvedEpisodeSource("episode", it) }
         } else {

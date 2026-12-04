@@ -35,8 +35,10 @@ internal class SeriesPlaybackRepository(private val content: ContentGateway) {
         return Queue(detail, playable.map(SeriesEpisode::video), index)
     }
 
-    suspend fun resolveEpisode(video: ShortVideo, afterSourceId: String? = null): ResolvedEpisodeSource? =
-        video.seriesId?.let { content.episodePlaybackSource(it, video.id, afterSourceId) }
+    suspend fun resolveEpisode(
+        video: ShortVideo, previousSource: ResolvedEpisodeSource? = null,
+    ): ResolvedEpisodeSource? =
+        video.seriesId?.let { content.episodePlaybackSource(it, video.id, previousSource) }
 
     suspend fun resumeProgress(video: ShortVideo): PlaybackProgress {
         val saved = content.localProgress(video.id)

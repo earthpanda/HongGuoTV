@@ -12,6 +12,10 @@ import com.earthpanda.hongguotv.data.PlaybackProgressStore
 import com.earthpanda.hongguotv.data.SeriesEpisodeService
 import com.earthpanda.hongguotv.data.SeriesPlaybackRepository
 import com.earthpanda.hongguotv.data.SeriesServiceEpisodeSource
+import com.earthpanda.hongguotv.data.SkydeadpengWebEpisodeSource
+import com.earthpanda.hongguotv.data.aston314EpisodeSources
+import com.earthpanda.hongguotv.data.skydeadpengEpisodeSources
+import com.earthpanda.hongguotv.data.xycvip.XycvipEpisodeSource
 import com.earthpanda.hongguotv.hongguo.HongGuoAppApi
 import com.earthpanda.hongguotv.hongguo.HongGuoAppApi.PlaybackRoute
 
@@ -23,22 +27,26 @@ internal class AppContainer(application: Application) {
     private val progress = PlaybackProgressStore(application)
     private val demo = DemoContentGateway(progress)
     private val appApi = HongGuoAppApi(application)
+    private val catalog = HongGuoHomeCatalog()
     private val currentService = SeriesEpisodeService.configured()
     private val primaryService = SeriesEpisodeService.from(BuildConfig.PRIMARY_EPISODE_SERVICE_URL)
+    private val aston314Sources = aston314EpisodeSources(appApi)
     private val resolver = EpisodeSourceResolver(listOfNotNull(
+        aston314Sources.first(),
         HongGuoAppEpisodeSource(appApi, PlaybackRoute.LVGUO),
+        SeriesEpisodeService.from(BuildConfig.XYCVIP_EPISODE_SERVICE_URL)
+            ?.let { SeriesServiceEpisodeSource("xycvip", it) } ?: XycvipEpisodeSource(),
+        SkydeadpengWebEpisodeSource(catalog),
         primaryService?.let { SeriesServiceEpisodeSource("primary", it) },
         currentService?.let { SeriesServiceEpisodeSource("current", it) },
-        HongGuoAppEpisodeSource(appApi, PlaybackRoute.ASTON314),
-        SeriesEpisodeService.from(BuildConfig.XYCVIP_EPISODE_SERVICE_URL)
-            ?.let { SeriesServiceEpisodeSource("xycvip", it) },
-        HongGuoAppEpisodeSource(appApi, PlaybackRoute.SKYDEADPENG),
+        *aston314Sources.drop(1).toTypedArray(),
+        *skydeadpengEpisodeSources(appApi).toTypedArray(),
         HongGuoAppEpisodeSource(appApi, PlaybackRoute.PRELOAD),
         HongGuoAppEpisodeSource(appApi, PlaybackRoute.VIDEO_TAB),
         HongGuoAppEpisodeSource(appApi, PlaybackRoute.SINGLE),
     ))
     val content: ContentGateway = HongGuoContentGateway(
-        HongGuoHomeCatalog(), demo, progress, currentService, appApi, resolver,
+        catalog, demo, progress, currentService, appApi, resolver,
     )
     val seriesPlayback = SeriesPlaybackRepository(content)
     val library = LocalLibrary(application, progress, demo::historySeries)

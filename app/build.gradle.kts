@@ -17,9 +17,15 @@ require(xycvipEpisodeServiceUrl.none { it.isISOControl() || it == '"' || it == '
     "xycvipEpisodeServiceUrl must be a URL"
 }
 
+val dualPipeline = providers.gradleProperty("dualPipeline").map(String::toBooleanStrict).orElse(false).get()
+fun pipelineMillis(name: String, default: Int, range: IntRange): Int =
+    providers.gradleProperty(name).map(String::toInt).orElse(default).get().also {
+        require(it in range) { "$name must be in $range milliseconds" }
+    }
+
 android {
     namespace = "com.earthpanda.hongguotv"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
@@ -31,6 +37,10 @@ android {
         buildConfigField("String", "EPISODE_SERVICE_URL", "\"$episodeServiceUrl\"")
         buildConfigField("String", "PRIMARY_EPISODE_SERVICE_URL", "\"$primaryEpisodeServiceUrl\"")
         buildConfigField("String", "XYCVIP_EPISODE_SERVICE_URL", "\"$xycvipEpisodeServiceUrl\"")
+        buildConfigField("boolean", "DUAL_PIPELINE_ENABLED", dualPipeline.toString())
+        buildConfigField("int", "DUAL_PIPELINE_PREPARE_MS", pipelineMillis("dualPipelinePrepareMs", 5_000, 500..15_000).toString())
+        buildConfigField("int", "DUAL_PIPELINE_HOLD_MS", pipelineMillis("dualPipelineHoldMs", 8_000, 500..30_000).toString())
+        buildConfigField("int", "DUAL_PIPELINE_BUFFER_MS", pipelineMillis("dualPipelineBufferMs", 1_500, 500..12_000).toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -75,6 +85,8 @@ dependencies {
     implementation("androidx.leanback:leanback:1.2.0")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.github.dokar3:quickjs-kt-android:1.0.4")
+    implementation("org.brotli:dec:0.1.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.github.bumptech.glide:glide:4.16.0")

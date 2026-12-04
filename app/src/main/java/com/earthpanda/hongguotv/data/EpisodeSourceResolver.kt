@@ -6,7 +6,7 @@ import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-internal data class EpisodeRef(val seriesId: String, val episodeId: String)
+internal data class EpisodeRef(val seriesId: String, val episodeId: String, val number: Int? = null)
 
 internal sealed interface EpisodeSourceResult {
     data class Available(val urls: List<String>) : EpisodeSourceResult
@@ -20,31 +20,46 @@ internal interface EpisodeSource {
     suspend fun resolve(episode: EpisodeRef): EpisodeSourceResult
 }
 
-data class ResolvedEpisodeSource(val sourceId: String, val urls: List<String>)
+data class ResolvedEpisodeSource(
+    val sourceId: String,
+    val urls: List<String>,
+    val firstSourceId: String = sourceId,
+    val remainingSourceIds: List<String> = emptyList(),
+)
 
 internal class EpisodeAccessDenied(val sourceId: String, val status: Int) :
     IOException("分集播放授权失败，HTTP $status")
 
 internal class EpisodeSourceResolver(private val sources: List<EpisodeSource>) {
+    private val byId = sources.associateBy(EpisodeSource::id)
+
+    @Volatile
+    var preferredSourceId: String = sources.first().id
+        private set
+
     init {
         require(sources.map { it.id }.distinct().size == sources.size) {
             "播放源 ID 必须唯一"
         }
     }
 
+    fun confirmPlayback(sourceId: String) {
+        if (sourceId !in byId || preferredSourceId == sourceId) return
+        val previous = preferredSourceId
+        preferredSourceId = sourceId
+        Log.i(TAG, "preferred source=$sourceId previous=$previous")
+    }
+
     suspend fun resolve(
         episode: EpisodeRef,
-        afterSourceId: String? = null,
+        previousSource: ResolvedEpisodeSource? = null,
     ): ResolvedEpisodeSource? {
-        val start = if (afterSourceId == null) {
-            0
-        } else {
-            val index = sources.indexOfFirst { it.id == afterSourceId }
-            require(index >= 0) { "未知的播放源 ID" }
-            index + 1
-        }
+        val firstSourceId = previousSource?.firstSourceId ?: preferredSourceId
+        val sourceIds = previousSource?.remainingSourceIds
+            ?: (listOf(firstSourceId) + sources.map(EpisodeSource::id).filterNot { it == firstSourceId })
 
-        for (source in sources.drop(start)) {
+        for ((index, sourceId) in sourceIds.withIndex()) {
+            val source = byId.getValue(sourceId)
             currentCoroutineContext().ensureActive()
             val started = SystemClock.elapsedRealtime()
             val result = source.resolve(episode)
@@ -56,7 +71,7 @@ internal class EpisodeSourceResolver(private val sources: List<EpisodeSource>) {
                     val urls = result.urls.filter(String::isNotBlank).distinct()
                     if (urls.isNotEmpty()) {
                         Log.i(TAG, "$attempt result=success urls=${urls.size}")
-                        return ResolvedEpisodeSource(source.id, urls)
+                        return ResolvedEpisodeSource(source.id, urls, firstSourceId, sourceIds.drop(index + 1))
                     }
                     Log.w(TAG, "$attempt result=failed reason=no_urls")
                 }
