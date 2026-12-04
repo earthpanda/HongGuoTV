@@ -57,19 +57,27 @@ internal object EpisodeStartupWarmup {
         private val startNow = CompletableDeferred<Unit>()
         private val prepared = CompletableDeferred<PlaybackWarmup?>()
         private val job = scope.launch {
+            var opening: PlaybackWarmup? = null
             try {
                 withTimeoutOrNull(debounceMs) { startNow.await() }
                 val startedAt = SystemClock.elapsedRealtime()
-                val urlsAndSource = withTimeoutOrNull(4_000L) {
-                    val directUrls = video.playUrls.filter(String::isNotBlank).distinct()
-                    val source = if (directUrls.isEmpty()) repository.resolveEpisode(video) else null
-                    MediaRouteSelector().order(source?.urls ?: directUrls) to source
-                } ?: return@launch
-                val (urls, source) = urlsAndSource
-                val url = urls.firstOrNull()?.takeIf { it.toHttpUrlOrNull() != null } ?: return@launch
-                ensureActive()
-                val warmup = PlaybackWarmup(itemId, urls, SystemClock.elapsedRealtime(), MediaProxy(url, contentKey = source?.contentKeys?.get(url)), source)
+                withContext(Dispatchers.IO) {
+                    val (urls, source) = withTimeoutOrNull(4_000L) {
+                        val directUrls = video.playUrls.filter(String::isNotBlank).distinct()
+                        val source = if (directUrls.isEmpty()) repository.resolveEpisode(video) else null
+                        MediaRouteSelector().order(source?.urls ?: directUrls) to source
+                    } ?: return@withContext
+                    val url = urls.firstOrNull()?.takeIf { it.toHttpUrlOrNull() != null } ?: return@withContext
+                    ensureActive()
+                    // Keep ownership even if cancellation interrupts the return to Main.
+                    opening = PlaybackWarmup(
+                        itemId, urls, SystemClock.elapsedRealtime(),
+                        MediaProxy(url, contentKey = source?.contentKeys?.get(url)), source,
+                    )
+                }
+                val warmup = opening ?: return@launch
                 candidate = warmup
+                opening = null
                 if (promoted) warmup.promoteRequest()
                 warmup.warm(video.durationMs)
                 Log.i("LanternPlayback", "detail prefetch warmed=${warmup.warmed} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
@@ -81,9 +89,8 @@ internal object EpisodeStartupWarmup {
                 // The player resolves the episode on demand after a prefetch failure.
             } finally {
                 closed = true
-                candidate?.close()
-                candidate = null
                 prepared.complete(null)
+                releaseCandidate(opening)
             }
         }
 
@@ -109,10 +116,15 @@ internal object EpisodeStartupWarmup {
         override fun close() {
             if (closed) return
             closed = true
-            candidate?.close()
-            candidate = null
             prepared.complete(null)
+            releaseCandidate()
             job.cancel()
+        }
+
+        private fun releaseCandidate(opening: PlaybackWarmup? = null) {
+            val warmup = candidate ?: opening
+            candidate = null
+            if (warmup != null) scope.launch(Dispatchers.IO) { warmup.close() }
         }
     }
 }
