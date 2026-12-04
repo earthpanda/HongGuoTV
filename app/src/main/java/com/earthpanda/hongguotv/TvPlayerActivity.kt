@@ -45,6 +45,9 @@ import com.earthpanda.hongguotv.data.SeriesPlaybackUnavailable
 import com.earthpanda.hongguotv.data.ResolvedEpisodeSource
 import com.earthpanda.hongguotv.databinding.ItemCommentBinding
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -67,6 +70,7 @@ private const val RECOMMENDED_MIN_DURATION_MS = 20_000L
 class TvPlayerActivity : DesignPointsActivity() {
     internal companion object {
         private const val STATE_EPISODE_ID = "current_episode"
+        private const val STATE_SERIES_ID = "current_series"
 
         fun seriesIntent(context: android.content.Context, seriesId: String, episodeId: String? = null) =
             Intent(context, TvPlayerActivity::class.java)
@@ -118,7 +122,8 @@ class TvPlayerActivity : DesignPointsActivity() {
         lifecycleScope.launch {
             try {
                 if (playbackData.items.isEmpty()) {
-                    playbackData.loadSeriesQueue(requireNotNull(seriesId), episodeId)
+                    val playingSeriesId = savedInstanceState?.getString(STATE_SERIES_ID) ?: requireNotNull(seriesId)
+                    playbackData.loadSeriesQueue(playingSeriesId, episodeId)
                 }
                 val startupWarmup = EpisodeStartupWarmup.take(playbackData.items.getOrNull(playbackData.index)?.id)
                 player.playQueue(playbackData.items, playbackData.index, startupWarmup = startupWarmup)
@@ -143,6 +148,7 @@ class TvPlayerActivity : DesignPointsActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_EPISODE_ID, tvPlayer?.currentItemId)
+        outState.putString(STATE_SERIES_ID, playbackData.seriesDetail?.summary?.id)
         tvPlayer?.saveTimer(outState)
         super.onSaveInstanceState(outState)
     }
@@ -158,6 +164,7 @@ internal class TvPlayer(
     private val playbackData: PlaybackDataViewModel,
     savedInstanceState: Bundle? = null,
     private val onEpisodePlaying: (String) -> Unit = {},
+    private val onSeriesContinued: (SeriesPlaybackQueue) -> Unit = {},
     private val onBrowse: ((Int, Boolean) -> Unit)? = null,
     private val onWatchSeries: (() -> Unit)? = null,
     private val onSelectEpisode: ((SeriesEpisode) -> Unit)? = null,
@@ -193,6 +200,10 @@ internal class TvPlayer(
     private var itemIndex = 0
     private var handledEnd = false
     private var activeItem: CardItem? = null
+    private val playedSeriesIds = mutableSetOf<String>()
+    private var preparedContinuation: Deferred<SeriesPlaybackQueue?>? = null
+    private var continuationSwitch: Job? = null
+    private var startFromBeginning = false
     private var activeSources: ResolvedSources? = null
     private var requestedQuality: Int? = null
     private var playingQuality: Int? = null
@@ -358,10 +369,12 @@ internal class TvPlayer(
         browsing: Boolean = false,
         detail: SeriesDetail? = playbackData.seriesDetail,
         startupWarmup: PlaybackWarmup? = null,
+        fromBeginning: Boolean = false,
     ) {
         clearQueuedEpisodeChange()
         this.browsing = browsing
         playbackData.setQueue(queue, index, detail)
+        detail?.summary?.id?.let(playedSeriesIds::add)
         items = queue
         itemIndex = index
         favoriteButton.bind(detail?.summary ?: queue.getOrNull(index)?.series)
@@ -372,6 +385,7 @@ internal class TvPlayer(
             else -> R.string.player_next_video
         })
         if (activeItem?.id != queue[index].id || job?.isActive != true) {
+            startFromBeginning = fromBeginning
             if (startupWarmup != null) episodePrefetcher.offer(startupWarmup)
             startItem()
         } else {
@@ -409,6 +423,7 @@ internal class TvPlayer(
         suspendedPosition = null
         suspendedPaused = false
         needsStart = false
+        startFromBeginning = false
         resumeAfterTab = false
         items = emptyList()
         playbackData.setQueue(emptyList(), 0, null)
@@ -472,6 +487,9 @@ internal class TvPlayer(
             return
         }
         needsStart = false
+        cancelSeriesContinuation()
+        val fromBeginning = startFromBeginning
+        startFromBeginning = false
         val generation = ++playbackGeneration
         onPlaybackFrame = null
         val startedAt = SystemClock.elapsedRealtime()
@@ -561,7 +579,7 @@ internal class TvPlayer(
             var unavailableMessage: String? = null
             var skipUnavailable = true
             try {
-                val resume = item.video?.let { playbackData.resumeProgress(it) }
+                val resume = if (fromBeginning) null else item.video?.let { playbackData.resumeProgress(it) }
                 restoreMs = positionToRestore ?: resume?.positionMs ?: 0L
                 android.util.Log.i("LanternPlayback", "switch prepared elapsedMs=${SystemClock.elapsedRealtime() - startedAt} restore=${restoreMs > 1000}")
                 val preloadedSources = sourceOverride?.takeIf { it.isRecent() }
@@ -719,6 +737,7 @@ internal class TvPlayer(
                     }
                     if (hasPicture && value.phase == PlaybackPhase.PLAYING) {
                         episodePrefetcher.schedule(items, itemIndex)
+                        if (itemIndex == items.lastIndex) prepareSeriesContinuation()
                     }
                     if (!item.live && value.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED) && !speedApplied) {
                         speedApplied = true
@@ -739,6 +758,7 @@ internal class TvPlayer(
                             changeVideo(1)
                             return@first false
                         }
+                        if (queuedEpisodeIndex == null && itemIndex == items.lastIndex) continueAfterFinalEpisode()
                         if (!browsing) setControls(true)
                     }
                     updateKeepScreenOn()
@@ -945,6 +965,52 @@ internal class TvPlayer(
             binding.status.text = message
             if (playbackForeground) setControls(true)
         }
+    }
+
+    private fun prepareSeriesContinuation(): Deferred<SeriesPlaybackQueue?>? {
+        val detail = playbackData.seriesDetail ?: return null
+        if (browsing || !playbackForeground || !playbackPreferences.autoNext) return null
+        preparedContinuation?.let { return it }
+        val excludedIds = playedSeriesIds.toSet()
+        return lifecycleScope.async {
+            try {
+                withContext(Dispatchers.IO) {
+                    playbackData.readContinuation(detail, excludedIds) { item ->
+                        withContext(Dispatchers.Main.immediate) { episodePrefetcher.prefetchSources(item) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("LanternPlayback", "series continuation unavailable for ${detail.summary.id}", error)
+                null
+            }
+        }.also { preparedContinuation = it }
+    }
+
+    private fun continueAfterFinalEpisode() {
+        val pending = prepareSeriesContinuation() ?: return
+        val generation = playbackGeneration
+        continuationSwitch = lifecycleScope.launch {
+            val next = withTimeoutOrNull(15_000L) { pending.await() } ?: return@launch
+            yield()
+            if (generation != playbackGeneration || !playbackForeground || !playbackPreferences.autoNext ||
+                queuedEpisodeIndex != null || snapshot.phase != PlaybackPhase.ENDED
+            ) return@launch
+            continuationSwitch = null
+            if (panel.isNotEmpty()) closePanel()
+            android.util.Log.i("LanternPlayback",
+                "series continuation from=${playbackData.seriesDetail?.summary?.id} to=${next.detail.summary.id} type=${next.detail.summary.type}")
+            onSeriesContinued(next)
+            playQueue(next.items, next.index, detail = next.detail, fromBeginning = true)
+        }
+    }
+
+    private fun cancelSeriesContinuation() {
+        continuationSwitch?.cancel()
+        continuationSwitch = null
+        preparedContinuation?.cancel()
+        preparedContinuation = null
     }
 
     private suspend fun prepareStandby(item: CardItem, candidate: PlaybackWarmup) {
@@ -1563,6 +1629,7 @@ internal class TvPlayer(
 
     fun stop() {
         playbackForeground = false
+        cancelSeriesContinuation()
         clearQueuedEpisodeChange()
         handler.removeCallbacks(hidePlaybackNotice)
         hidePlaybackNotice.run()

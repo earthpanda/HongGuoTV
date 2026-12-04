@@ -10,6 +10,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -37,6 +39,7 @@ internal class HongGuoHomeCatalog(
     private data class CachedPage(val page: SeriesPage, val loadedAtNs: Long)
 
     private val categoryCache = LruCache<CategoryKey, CachedPage>(24)
+    private val categoryLocks = SeriesType.entries.associateWith { Mutex() }
 
     /** Recommendation takes a 1-based page. Lists take 0 initially and the returned cursor thereafter. */
     suspend fun recommendations(page: Int): SeriesPage = coroutineScope {
@@ -61,11 +64,11 @@ internal class HongGuoHomeCatalog(
         return readPage(content, "rankList", page) { row ->
             val rank = row.int("rank")?.takeIf { it > 0 } ?: return@readPage null
             summary(row.text("seriesId"), row.text("title"), row.text("cover"), row.int("episodeCount"), rank)
-                ?.copy(heat = row.text("heatText").trim().takeIf(String::isNotEmpty))
+                ?.copy(heat = row.text("heatText").trim().takeIf(String::isNotEmpty), type = board.type)
         }
     }
 
-    private suspend fun categoryPage(type: SeriesType, page: Int): SeriesPage {
+    private suspend fun categoryPage(type: SeriesType, page: Int): SeriesPage = categoryLocks.getValue(type).withLock {
         val key = CategoryKey(type, page)
         categoryCache.get(key)?.let { cached ->
             if (System.nanoTime() - cached.loadedAtNs < CATEGORY_CACHE_LIFETIME_NS) return cached.page
@@ -79,10 +82,16 @@ internal class HongGuoHomeCatalog(
         val content = data["category_$"].objectValue() ?: throw IOException("红果分类暂不可用")
         val result = readPage(content, "recommendList", page) { row ->
             summary(row.text("series_id"), row.text("series_name"), row.text("series_cover"), row.int("episode_cnt"))
+                ?.copy(type = type)
         }
         categoryCache.put(key, CachedPage(result, System.nanoTime()))
-        return result
+        result
     }
+
+    fun knownSeriesType(seriesId: String): SeriesType? =
+        categoryCache.snapshot().entries.firstOrNull { (_, cached) ->
+            cached.page.series.any { it.id == seriesId }
+        }?.key?.type
 
     private fun requestPage(cursor: Long): Int {
         require(cursor in 0 until Int.MAX_VALUE.toLong())
@@ -133,6 +142,29 @@ internal class HongGuoHomeCatalog(
     suspend fun searchSuggestions(query: String): List<SeriesSummary> =
         findSeries("incent_resource/suggestion", "suggest_list", query, "app_id" to "8662", "count" to "50")
 
+    suspend fun nextSeason(series: SeriesSummary, groupId: String): SeriesSummary? {
+        if (!SERIES_ID.matches(groupId) || groupId == "0") return null
+        val baseTitle = series.title.replace(SEASON_SUFFIX, "").trim()
+        if (baseTitle.isBlank()) return null
+        val currentSeason = seasonNumber(series.title)
+        val candidates = findSeries(
+            "incent_resource/suggestion", "suggest_list", baseTitle, "app_id" to "8662", "count" to "50", strict = true,
+        )
+        if (candidates.none { it.id == series.id }) throw IOException("暂时无法确认剧集季数")
+        for (candidate in candidates.filter {
+            it.id != series.id && it.title.replace(SEASON_SUFFIX, "").trim() == baseTitle &&
+                seasonNumber(it.title) > currentSeason
+        }.distinctBy(SeriesSummary::id).sortedBy { seasonNumber(it.title) }) {
+            val row = detailPage(candidate.id)
+            if (row.text("series_id") != candidate.id) throw IOException("红果剧集详情暂不可用")
+            if (row["season_info"].objectValue()?.text("series_group_id") == groupId) {
+                if (seasonNumber(candidate.title) != currentSeason + 1) throw IOException("暂时无法确认下一季")
+                return candidate.copy(type = series.type ?: knownSeriesType(candidate.id))
+            }
+        }
+        return null
+    }
+
     suspend fun relatedSeasons(series: SeriesSummary, groupId: String): List<SeriesSummary> = coroutineScope {
         if (!SERIES_ID.matches(groupId) || groupId == "0") return@coroutineScope emptyList()
         val baseTitle = series.title.replace(SEASON_SUFFIX, "").trim()
@@ -170,6 +202,7 @@ internal class HongGuoHomeCatalog(
         listKey: String,
         query: String,
         vararg parameters: Pair<String, String>,
+        strict: Boolean = false,
     ): List<SeriesSummary> {
         val url = requireNotNull(site.resolve(path)).newBuilder().apply {
             addQueryParameter("query", query)
@@ -179,12 +212,16 @@ internal class HongGuoHomeCatalog(
             .header("Referer", site.toString()).build()
         val data = try {
             Json.parseToJsonElement(client.newCall(request).readBody()).objectValue()
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            if (strict) throw error
             return emptyList()
-        } catch (_: IllegalArgumentException) {
+        } catch (error: IllegalArgumentException) {
+            if (strict) throw IOException("红果剧集搜索返回格式有误", error)
             return emptyList()
         }
-        return (data?.get(listKey) as? JsonArray).orEmpty().mapNotNull { item ->
+        val rows = data?.get(listKey) as? JsonArray
+        if (rows == null && strict) throw IOException("红果剧集搜索返回格式有误")
+        return rows.orEmpty().mapNotNull { item ->
             val row = item.objectValue()?.get("video_data").objectValue() ?: return@mapNotNull null
             summary(row.text("series_id"), row.text("series_title"), row.text("series_cover"), row.int("episode_cnt"))
         }

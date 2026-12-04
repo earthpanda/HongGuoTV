@@ -25,6 +25,8 @@ interface ContentGateway {
     suspend fun search(keyword: String, cursor: Long = 0, searchId: String = "", backtrace: String = ""): SearchPage
     suspend fun seriesDetail(seriesId: String): SeriesDetail
     suspend fun relatedSeries(detail: SeriesDetail): List<SeriesSummary> = emptyList()
+    suspend fun nextSeason(detail: SeriesDetail): SeriesSummary? = null
+    fun knownSeriesType(seriesId: String): SeriesType? = null
     suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> = emptyList()
     suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>
     val preferredEpisodeSourceId: String? get() = null

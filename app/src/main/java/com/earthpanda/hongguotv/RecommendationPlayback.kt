@@ -36,6 +36,7 @@ internal class RecommendationPlayback(
     private val player = TvPlayer(
         activity, binding, data,
         onEpisodePlaying = { prepareAdjacentRecommendations() },
+        onSeriesContinued = { fullQueue = it },
         onBrowse = ::browse,
         onWatchSeries = { watchSeries() },
         onSelectEpisode = { watchSeries(it.video.id) },

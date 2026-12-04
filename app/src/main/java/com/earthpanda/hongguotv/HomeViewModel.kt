@@ -24,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 
 internal enum class HomeSection(val type: SeriesType? = null, val board: RankingBoard? = null) {
@@ -90,6 +91,7 @@ internal class HomeViewModel(
     private var page: Page? = null
     private var libraryCards = emptyList<CardItem>()
     private var libraryLoad: Job? = null
+    private var categoryPrefetch: Job? = null
     private val libraryLimits = mutableMapOf<HomeSection, Int>()
     fun show(section: HomeSection, keyword: String = "") {
         if (section.isLibrary) {
@@ -214,6 +216,9 @@ internal class HomeViewModel(
                         loading = moreInBatch,
                         noNewCards = !moreInBatch && cards.size == firstSize,
                     ))
+                    if (cards.isNotEmpty() && active.section.usesCatalogGrid && categoryPrefetch == null) {
+                        prefetchCategories(active.section.type ?: active.section.board?.type)
+                    }
                     if (active.section.isBrowseFeed) {
                         timingLogger.info("${active.section.name.lowercase()} received=${result.cards.size} " +
                             "total=${cards.size} elapsed=${(System.nanoTime() - started) / 1_000_000}")
@@ -236,6 +241,29 @@ internal class HomeViewModel(
     private fun update(page: Page, state: HomePageState) {
         page.state = state
         if (this.page === page) mutableState.value = state
+    }
+
+    private fun prefetchCategories(currentType: SeriesType?) {
+        categoryPrefetch = viewModelScope.launch(mappingDispatcher) {
+            supervisorScope {
+                for (type in SeriesType.entries.filter { it != currentType }) {
+                    launch {
+                        try {
+                            var cursor = 0L
+                            repeat(INITIAL_FEED_PAGES) {
+                                val page = api.series(type, cursor)
+                                if (!page.hasMore || page.cursor <= cursor) return@launch
+                                cursor = page.cursor
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Log.d("LanternHttpTiming", "Category prefetch failed for $type", error)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun catalogResult(response: SeriesPage, cursor: Long): Result {

@@ -79,6 +79,14 @@ internal class EpisodePrefetcher(
         recentSources.remove(itemId)
     }
 
+    suspend fun prefetchSources(item: CardItem): Boolean {
+        val sources = sourcesFor(item.id, null) ?: resolve(item)
+        currentCoroutineContext().ensureActive()
+        if (sources.urls.isEmpty()) return false
+        recentSources.put(item.id, sources)
+        return true
+    }
+
     fun schedule(items: List<CardItem>, index: Int, restart: Boolean = false) {
         if (job != null && !restart) return
         cancel()

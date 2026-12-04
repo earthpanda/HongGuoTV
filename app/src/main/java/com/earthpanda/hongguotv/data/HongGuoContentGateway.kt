@@ -47,6 +47,9 @@ internal class HongGuoContentGateway(
 
     override suspend fun ranking(cursor: Long, board: RankingBoard) = remember(catalog.ranking(cursor, board))
 
+    override fun knownSeriesType(seriesId: String): SeriesType? =
+        synchronized(loaded) { loaded[seriesId]?.type } ?: catalog.knownSeriesType(seriesId)
+
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String): SearchPage {
         val term = keyword.trim()
         if (term.isEmpty()) return SearchPage(emptyList(), 0, false, "", "")
@@ -55,6 +58,7 @@ internal class HongGuoContentGateway(
             val cached = synchronized(loaded) { loaded.values.filter { it.title.contains(term, ignoreCase = true) } }
             val results = (suggestions.filter { it.title.contains(term, ignoreCase = true) } + cached)
                 .distinctBy(SeriesSummary::id)
+                .map { if (it.type == null) it.copy(type = knownSeriesType(it.id)) else it }
             val id = UUID.randomUUID().toString()
             searchResults.put(id, SearchResults(term, results))
             id to results
@@ -70,7 +74,14 @@ internal class HongGuoContentGateway(
 
     override suspend fun seriesDetail(seriesId: String): SeriesDetail {
         if (seriesId.startsWith("demo-")) return demo.seriesDetail(seriesId)
-        details.get(seriesId)?.let { if (System.nanoTime() < it.expiresAt) return it.detail }
+        details.get(seriesId)?.let {
+            if (System.nanoTime() < it.expiresAt) {
+                val detail = it.detail
+                return if (detail.summary.type == null) {
+                    detail.copy(summary = detail.summary.copy(type = knownSeriesType(seriesId)))
+                } else detail
+            }
+        }
         val (row, appEpisodeIds, serviceDirectory) = coroutineScope {
             val website = async {
                 try {
@@ -109,6 +120,7 @@ internal class HongGuoContentGateway(
                 appEpisodeIds?.size ?: 0,
                 serviceDirectory?.episodes?.lastOrNull()?.number ?: 0,
             ),
+            type = knownSeriesType(seriesId),
         )
         val episodes = when {
             // App 目录返回的是真实分集 ID，播放时再据此取播放模型。
@@ -171,6 +183,9 @@ internal class HongGuoContentGateway(
     override suspend fun relatedSeries(detail: SeriesDetail): List<SeriesSummary> =
         catalog.relatedSeasons(detail.summary, detail.seasonGroupId)
 
+    override suspend fun nextSeason(detail: SeriesDetail): SeriesSummary? =
+        catalog.nextSeason(detail.summary, detail.seasonGroupId)
+
     override suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> =
         if (detail.summary.id.startsWith("demo-")) demo.seriesAuthorWorks(detail) else emptyList()
 
@@ -213,7 +228,12 @@ internal class HongGuoContentGateway(
 
     private fun remember(page: SeriesPage): SeriesPage {
         synchronized(loaded) {
-            page.series.forEach { series -> loaded.putIfAbsent(series.id, series.copy(rank = null)) }
+            page.series.forEach { series ->
+                val previous = loaded[series.id]
+                if (previous == null || previous.type == null && series.type != null) {
+                    loaded[series.id] = series.copy(rank = null)
+                }
+            }
         }
         return page
     }

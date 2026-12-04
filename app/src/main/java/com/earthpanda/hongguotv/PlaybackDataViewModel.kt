@@ -53,6 +53,18 @@ internal class PlaybackDataViewModel(
 
     suspend fun readSeriesQueue(seriesId: String, episodeId: String? = null): SeriesPlaybackQueue {
         val queue = seriesPlayback.loadQueue(seriesId, episodeId)
+        return toPlaybackQueue(queue)
+    }
+
+    suspend fun readContinuation(
+        detail: SeriesDetail,
+        excludedIds: Set<String>,
+        prepareFirstEpisode: suspend (CardItem) -> Boolean,
+    ): SeriesPlaybackQueue? = seriesPlayback.continuation(detail, excludedIds) { video ->
+        prepareFirstEpisode(checkNotNull(cardForVideo(video)))
+    }?.let(::toPlaybackQueue)
+
+    private fun toPlaybackQueue(queue: SeriesPlaybackRepository.Queue): SeriesPlaybackQueue {
         val cards = queue.videos.map { checkNotNull(cardForVideo(it)) }
         return SeriesPlaybackQueue(queue.detail, cards, queue.selectedIndex)
     }

@@ -19,6 +19,7 @@ data class SeriesSummary(
     val episodeCount: Int,
     val rank: Int? = null,
     val heat: String? = null,
+    val type: SeriesType? = null,
 )
 
 data class SeriesPage(
