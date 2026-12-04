@@ -31,6 +31,7 @@ private fun closeMediaResponse(response: okhttp3.Response) {
 }
 private const val PREFETCH_PREFIX_BYTES = 2 * 1024 * 1024
 private const val ENCRYPTED_PROBE_BYTES = 256 * 1024
+private const val ENCRYPTED_PREFETCH_LIMIT_BYTES = 768 * 1024
 private const val ENCRYPTED_CHUNK_BYTES = 1024 * 1024L
 private const val ENCRYPTED_WRITE_BYTES = 64 * 1024
 
@@ -61,7 +62,7 @@ internal class MediaProxy(private val upstream: String,
     private val routeIds = ConcurrentHashMap<String, String>()
     private val rootRoute = Route(upstream)
     private val client = mediaHttpClient
-    private class Crypto(
+    private data class Crypto(
         val total: Long,
         val prepared: MediaCryptoPort.Prepared,
         val contentType: String,
@@ -505,7 +506,7 @@ internal class MediaProxy(private val upstream: String,
         }
     }
 
-    private fun prepareEncryptedPrefix(key: ByteArray): Boolean {
+    private fun prepareEncryptedPrefix(key: ByteArray, durationMs: Long): Boolean {
         return try {
             // A foreground request can prepare its own index while prefetch is in flight.
             val prepared = prepareCrypto(key, ::registerPrefetchCall)
@@ -513,7 +514,27 @@ internal class MediaProxy(private val upstream: String,
                 if (closed || cryptoUnavailable) return false
                 if (crypto == null) crypto = prepared
             }
-            android.util.Log.i("LanternMediaProxy", "encrypted prefetch ready bytes=${prepared.prefix.size}")
+            val duration = prepared.prepared.durationMs.takeIf { it > 0 } ?: durationMs
+            val target = if (duration > 0) {
+                (prepared.total.toDouble() * SHORT_VIDEO_BUFFER_TARGET_MS / duration)
+                    .coerceIn(ENCRYPTED_PROBE_BYTES.toDouble(), ENCRYPTED_PREFETCH_LIMIT_BYTES.toDouble())
+                    .toLong().coerceAtMost(prepared.total)
+            } else prepared.prefix.size.toLong()
+            if (target > prepared.prefix.size && !synchronized(prefetchLock) { prefetchPromoted }) {
+                val start = prepared.prefix.size.toLong()
+                val extra = try {
+                    fetchRange(rootRoute, start, target - 1, ::registerPrefetchCall)
+                } catch (_: IOException) {
+                    null
+                }
+                if (extra != null) {
+                    val prefix = prepared.prefix + MediaCryptoPort.decrypt(extra, start, key, prepared.prepared)
+                    synchronized(cryptoLock) {
+                        if (!closed && crypto === prepared) crypto = prepared.copy(prefix = prefix)
+                    }
+                }
+            }
+            android.util.Log.i("LanternMediaProxy", "encrypted prefetch ready bytes=${crypto?.prefix?.size ?: 0}")
             true
         } catch (_: Exception) {
             false
@@ -521,10 +542,10 @@ internal class MediaProxy(private val upstream: String,
     }
 
     /** Prepares the initial bytes for the next playback. */
-    fun preparePrefix(): Boolean {
+    fun preparePrefix(durationMs: Long = 0L): Boolean {
         var response: okhttp3.Response? = null
         try {
-            if (contentKey != null) return prepareEncryptedPrefix(contentKey)
+            if (contentKey != null) return prepareEncryptedPrefix(contentKey, durationMs)
             val upstreamResponse = fetch(rootRoute, "GET", null, null, ::registerPrefetchCall)
             response = upstreamResponse
             val body = upstreamResponse.body ?: return false

@@ -174,7 +174,7 @@ internal object MediaCryptoPort {
     data class Sample(val start: Long, val end: Long, val iv: ByteArray, val encryptedOffset: Long = 0)
 
     /** 可复用的 moov 索引与样本表；header 是改写后的文件头。 */
-    data class Prepared(val header: ByteArray, val samples: List<Sample>)
+    data class Prepared(val header: ByteArray, val samples: List<Sample>, val durationMs: Long = 0L)
 
     private data class Box(val start: Int, val end: Int, val body: Int, val type: String)
 
@@ -190,6 +190,21 @@ internal object MediaCryptoPort {
         if (size == 0L) size = (limit - at).toLong()
         if (size < header || size > limit - at) return null
         return Box(at, at + size.toInt(), at + header, String(data, at + 4, 4, Charsets.US_ASCII))
+    }
+
+    private fun movieDurationMs(data: ByteArray, box: Box): Long {
+        val body = box.body
+        if (body == box.end) return 0L
+        val (scale, duration) = when {
+            data[body].u() == 0 && box.end - body >= 20 ->
+                data.u32(body + 12) to data.u32(body + 16).takeUnless { it == 0xffffffffL }
+            data[body].u() == 1 && box.end - body >= 32 ->
+                data.u32(body + 20) to data.i64(body + 24).takeIf { it > 0L }
+            else -> return 0L
+        }
+        return if (scale > 0 && duration != null && duration <= Long.MAX_VALUE / 1_000)
+            duration * 1_000 / scale
+        else 0L
     }
 
     private fun find(data: ByteArray, type: String, start: Int, limit: Int): Box? {
@@ -221,10 +236,12 @@ internal object MediaCryptoPort {
         require(moov.type == "moov")
         val samples = mutableListOf<Sample>()
         val header = data.copyOf()
+        var durationMs = 0L
         var cursor = moov.body
         while (cursor < moov.end) {
             val track = box(data, cursor, moov.end) ?: throw IOException("视频轨道格式异常")
             cursor = track.end
+            if (track.type == "mvhd") durationMs = movieDurationMs(data, track)
             if (track.type != "trak") continue
             val stbl = find(data, "stbl", track.body, track.end) ?: continue
             val saiz = find(data, "saiz", stbl.body, stbl.end) ?: continue
@@ -337,7 +354,7 @@ internal object MediaCryptoPort {
         if (samples.isEmpty()) throw IOException("视频加密索引不可用")
         val sorted = samples.sortedBy { it.start }
         if (sorted.zipWithNext().any { (a, b) -> a.end > b.start }) throw IOException("视频样本重叠")
-        return Prepared(header, sorted)
+        return Prepared(header, sorted, durationMs)
     }
 
     /** 解密从绝对偏移 start 开始的一段数据；索引头部按 Prepared.header 还原。 */

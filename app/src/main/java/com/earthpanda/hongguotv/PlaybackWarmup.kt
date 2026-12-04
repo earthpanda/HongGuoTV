@@ -36,9 +36,9 @@ internal class PlaybackWarmup(
     private var standbyReady = false
     val hasPreparedPlayer: Boolean get() = standbyReady && standbyPlayer != null
 
-    suspend fun warm() {
+    suspend fun warm(durationMs: Long = 0L) {
         bridge.beginPrefixPreparation()
-        warmed = withContext(Dispatchers.IO) { bridge.preparePrefix() }
+        warmed = withContext(Dispatchers.IO) { bridge.preparePrefix(durationMs) }
     }
 
     fun cancelRequest() { bridge.cancelPrefixPreparation() }

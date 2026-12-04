@@ -38,8 +38,13 @@ internal class SeriesPlaybackRepository(private val content: ContentGateway) {
     suspend fun resolveEpisode(video: ShortVideo, afterSourceId: String? = null): ResolvedEpisodeSource? =
         video.seriesId?.let { content.episodePlaybackSource(it, video.id, afterSourceId) }
 
-    suspend fun resumePosition(video: ShortVideo): Long =
-        maxOf(content.localProgress(video.id)?.positionMs ?: 0L, video.remoteProgressMs)
+    suspend fun resumeProgress(video: ShortVideo): PlaybackProgress {
+        val saved = content.localProgress(video.id)
+        return PlaybackProgress(
+            positionMs = maxOf(saved?.positionMs ?: 0L, video.remoteProgressMs),
+            durationMs = saved?.durationMs?.takeIf { it > 0 } ?: video.durationMs,
+        )
+    }
 
     suspend fun saveProgress(video: ShortVideo, positionMs: Long, durationMs: Long) =
         content.saveLocalProgress(video, positionMs, durationMs)

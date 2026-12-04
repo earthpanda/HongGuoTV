@@ -41,7 +41,7 @@ internal class PlaybackDataViewModel(
     private val mutableComments = MutableStateFlow(PlaybackCommentsState())
     val comments = mutableComments.asStateFlow()
     private var commentJob: Job? = null
-    suspend fun resumePosition(video: ShortVideo): Long = seriesPlayback.resumePosition(video)
+    suspend fun resumeProgress(video: ShortVideo) = seriesPlayback.resumeProgress(video)
 
     suspend fun resolveLive(room: LiveRoom) = api.resolveLive(room)
 
