@@ -45,6 +45,11 @@
                     <ImageView style="@style/LanternPlayerActionIcon" android:src="@drawable/ic_player_next" />
                     <TextView android:id="@+id/action_next_label" style="@style/LanternPlayerActionLabel" android:text="@string/player_next_video" />
                 </LinearLayout>
+                <ImageButton android:id="@+id/action_favorite" style="@style/LanternPlayerAction"
+                    android:layout_width="54pt" android:padding="12pt" android:scaleType="fitCenter"
+                    android:contentDescription="@string/library_favorite" android:src="@drawable/series_favorite_icon"
+                    android:tint="@color/series_favorite_icon_tint" android:defaultFocusHighlightEnabled="false"
+                    android:visibility="gone" />
                 <LinearLayout android:id="@+id/action_comments" style="@style/LanternPlayerAction">
                     <ImageView style="@style/LanternPlayerActionIcon" android:src="@drawable/ic_player_comments" />
                     <TextView style="@style/LanternPlayerActionLabel" android:text="@string/player_comments" />

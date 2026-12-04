@@ -5,8 +5,8 @@ import com.earthpanda.hongguotv.model.HistorySeries
 import com.earthpanda.hongguotv.model.PlaybackProgress
 import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.ShortVideo
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal data class ContinueWatchingEntry(
     val series: SeriesSummary,
@@ -19,25 +19,18 @@ internal class LocalLibrary(
     private val progressStore: PlaybackProgressStore,
     private val legacySeries: (ShortVideo) -> HistorySeries?,
 ) {
-    private val preferences = context.getSharedPreferences("hongguo_tv_library", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true }
-    private var savedSeries = preferences.getString("favorites", null)?.let { stored ->
-        runCatching { json.decodeFromString<List<SeriesSummary>>(stored) }.getOrNull()
-    }.orEmpty()
+    private val favoritesDatabase = FavoritesDatabase(context.applicationContext)
 
-    @Synchronized
-    fun favorites(): List<SeriesSummary> = savedSeries
+    suspend fun favorites(): List<SeriesSummary> = withContext(Dispatchers.IO) { favoritesDatabase.all() }
 
-    @Synchronized
-    fun isFavorite(seriesId: String): Boolean = savedSeries.any { it.id == seriesId }
+    suspend fun isFavorite(seriesId: String): Boolean = withContext(Dispatchers.IO) { favoritesDatabase.contains(seriesId) }
 
-    @Synchronized
-    fun setFavorite(series: SeriesSummary, favorite: Boolean) {
-        val existing = savedSeries.filterNot { it.id == series.id }
-        val updated = if (favorite) listOf(series) + existing else existing
-        if (updated == savedSeries) return
-        preferences.edit().putString("favorites", json.encodeToString(updated)).apply()
-        savedSeries = updated
+    suspend fun setFavorite(series: SeriesSummary, favorite: Boolean) = withContext(Dispatchers.IO) {
+        favoritesDatabase.setFavorite(series, favorite)
+    }
+
+    suspend fun toggleFavorite(series: SeriesSummary): Boolean = withContext(Dispatchers.IO) {
+        favoritesDatabase.toggle(series)
     }
 
     fun continueWatching(): List<ContinueWatchingEntry> = progressStore.history()

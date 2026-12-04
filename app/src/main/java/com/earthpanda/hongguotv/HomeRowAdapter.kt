@@ -264,6 +264,13 @@ internal class HomeRowAdapter(
         }
     }
 
+    fun focusedIndex(parent: RecyclerView): Int? {
+        val focused = parent.findFocus() ?: return null
+        val holder = parent.findContainingViewHolder(focused) as? Holder ?: return null
+        val column = holder.cards.indexOfFirst { it.root === focused }
+        return column.takeIf { it >= 0 }?.let { currentIndex(holder, it) }
+    }
+
     override fun getItemCount() = differ.currentList.size
 
     override fun onBindViewHolder(holder: Holder, position: Int) {

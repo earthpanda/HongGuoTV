@@ -77,6 +77,7 @@ class LanternActivity : DesignPointsActivity() {
     private data class LibrarySelection(val section: Section, val id: String, val index: Int)
     private var librarySelection: LibrarySelection? = null
     private val navigationImagePause by lazy { NavigationImagePause(this) }
+    private val favoriteMenu by lazy { SeriesFavoriteMenu(this) }
     private val listEntryAnchors = mutableMapOf<Section, View>()
     private val browsePositions = mutableMapOf<Section, Int>()
     private val rankingTabs by lazy {
@@ -96,16 +97,13 @@ class LanternActivity : DesignPointsActivity() {
         val selection = librarySelection
         librarySelection = null
         if (selection != null && selection.section == section) {
-            homeViewModel.refreshLibrary(section)
-            val items = homeViewModel.state.value.cards
-            val index = items.indexOfFirst { it.id == selection.id }
-                .takeIf { it >= 0 } ?: selection.index.coerceAtMost(items.lastIndex)
-            renderPage(homeViewModel.state.value) { restoreLibraryFocus(selection.section, index) }
+            refreshLibraryFocus(selection)
         }
     }
     private val activeGrid get() = visibleGrid
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::binding.isInitialized) {
+            if (event.keyCode == KeyEvent.KEYCODE_MENU && tabLoadJob == null && handleCardMenu(event)) return true
             if (section == Section.RECOMMEND && binding.recommendationHost.isShown) {
                 if (recommendation.onKey(event)) return true
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
@@ -193,6 +191,35 @@ class LanternActivity : DesignPointsActivity() {
             return
         }
         focusCard(target, index)
+    }
+
+    private fun refreshLibraryFocus(selection: LibrarySelection) {
+        homeViewModel.refreshLibrary(selection.section) {
+            val page = homeViewModel.state.value
+            val index = page.cards.indexOfFirst { it.id == selection.id }
+                .takeIf { it >= 0 } ?: selection.index.coerceAtMost(page.cards.lastIndex)
+            renderPage(page) { restoreLibraryFocus(selection.section, index) }
+        }
+    }
+
+    private fun handleCardMenu(event: KeyEvent): Boolean {
+        val targetSection = section
+        val grid = activeGrid
+        val adapter = grid.adapter as? HomeRowAdapter ?: return false
+        val index = adapter.focusedIndex(grid) ?: return false
+        val page = homeViewModel.state.value
+        if (page.section != targetSection) return false
+        val series = page.cards.getOrNull(index)?.series ?: return false
+        return favoriteMenu.handleKey(event, target = {
+            grid.findFocus()?.takeIf {
+                section == targetSection && grid === activeGrid && adapter.focusedIndex(grid) == index &&
+                    homeViewModel.state.value.cards.getOrNull(index)?.id == series.id
+            }?.let { it to series }
+        }) {
+            if (section == Section.FAVORITES && targetSection == section && tabLoadJob == null) {
+                refreshLibraryFocus(LibrarySelection(section, series.id, index))
+            }
+        }
     }
 
     private fun focusCard(target: Section, index: Int) {
@@ -547,9 +574,13 @@ class LanternActivity : DesignPointsActivity() {
                 recommendation.show(page)
             }
             Section.HISTORY, Section.FAVORITES -> {
-                binding.libraryEmpty.isVisible = page.cards.isEmpty()
+                binding.libraryEmpty.isVisible = page.cards.isEmpty() && !page.loading
                 binding.libraryEmpty.setText(
-                    if (section == Section.HISTORY) R.string.library_empty_history else R.string.library_empty_favorites,
+                    when {
+                        page.error != null -> R.string.library_favorite_error
+                        section == Section.HISTORY -> R.string.library_empty_history
+                        else -> R.string.library_empty_favorites
+                    },
                 )
                 libraryAdapter.submit(page.cards, onLibraryCommitted)
             }

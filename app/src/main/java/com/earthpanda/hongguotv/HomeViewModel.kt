@@ -1,5 +1,7 @@
 package com.earthpanda.hongguotv
 
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.earthpanda.hongguotv.contract.ContentGateway
@@ -87,6 +89,7 @@ internal class HomeViewModel(
     val state = mutableState.asStateFlow()
     private var page: Page? = null
     private var libraryCards = emptyList<CardItem>()
+    private var libraryLoad: Job? = null
     private val libraryLimits = mutableMapOf<HomeSection, Int>()
     fun show(section: HomeSection, keyword: String = "") {
         if (section.isLibrary) {
@@ -94,6 +97,7 @@ internal class HomeViewModel(
             refreshLibrary(section)
             return
         }
+        libraryLoad?.cancel()
         if (section.isBrowseFeed && page?.section == section) {
             retryEmptyFeed()
             return
@@ -114,18 +118,41 @@ internal class HomeViewModel(
     }
 
     fun suspendPageLoading() {
+        libraryLoad?.cancel()
         val previous = page ?: return
         page = null
         stopLoading(previous)
     }
 
-    fun refreshLibrary(section: HomeSection) {
-        libraryCards = when (section) {
-            HomeSection.HISTORY -> library.continueWatching().map { cardForSeries(it.series).copy(watching = it) }
-            HomeSection.FAVORITES -> library.favorites().map(::cardForSeries)
-            else -> return
+    fun refreshLibrary(section: HomeSection, onRefreshed: (() -> Unit)? = null) {
+        if (onRefreshed == null && libraryLoad?.isActive == true && mutableState.value.section == section) return
+        libraryLoad?.cancel()
+        val limit = libraryLimits[section] ?: LIBRARY_PAGE_SIZE * INITIAL_FEED_PAGES
+        when (section) {
+            HomeSection.HISTORY -> {
+                libraryCards = library.continueWatching().map { cardForSeries(it.series).copy(watching = it) }
+                publishLibrary(section, limit)
+                onRefreshed?.invoke()
+            }
+            HomeSection.FAVORITES -> {
+                if (mutableState.value.section != section || mutableState.value.cards.isEmpty()) {
+                    libraryCards = emptyList()
+                    mutableState.value = HomePageState(section, loading = true, hasMore = false)
+                }
+                libraryLoad = viewModelScope.launch {
+                    try {
+                        libraryCards = library.favorites().map(::cardForSeries)
+                    } catch (error: SQLiteException) {
+                        Log.e("LocalLibrary", "Could not load favorites", error)
+                        mutableState.value = mutableState.value.copy(loading = false, error = error.message.orEmpty())
+                        return@launch
+                    }
+                    publishLibrary(section, libraryLimits[section] ?: limit)
+                    onRefreshed?.invoke()
+                }
+            }
+            else -> Unit
         }
-        publishLibrary(section, libraryLimits[section] ?: LIBRARY_PAGE_SIZE * INITIAL_FEED_PAGES)
     }
 
     private fun publishLibrary(section: HomeSection, limit: Int) {

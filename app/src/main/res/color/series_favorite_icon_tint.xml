@@ -1,0 +1,6 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true" android:state_focused="true" android:color="#AC244A" />
+    <item android:state_selected="true" android:color="#FF7698" />
+    <item android:state_focused="true" android:color="#151A21" />
+    <item android:color="@color/lantern_home_foreground" />
+</selector>

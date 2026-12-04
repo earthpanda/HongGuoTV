@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <LinearLayout
+        android:id="@+id/series_episode_heading"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/SeriesDetailHeading"
+            android:text="@string/series_episode_heading" />
+
+        <TextView
+            android:id="@+id/series_episode_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="22pt"
+            android:textColor="@color/lantern_home_foreground_muted"
+            android:textSize="22pt" />
+    </LinearLayout>
+
+    <androidx.leanback.widget.HorizontalGridView
+        android:id="@+id/series_groups"
+        android:layout_width="match_parent"
+        android:layout_height="54pt"
+        android:layout_marginTop="20pt"
+        android:clipToPadding="false"
+        android:scrollbars="none" />
+</LinearLayout>

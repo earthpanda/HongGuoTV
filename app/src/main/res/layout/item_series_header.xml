@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/series_header"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal">
+
+    <ImageView
+        android:id="@+id/series_cover"
+        android:layout_width="262pt"
+        android:layout_height="380pt"
+        android:background="@drawable/lantern_video_card_placeholder"
+        android:clipToOutline="true"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="84pt"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/series_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/lantern_home_foreground"
+            android:textSize="52pt"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14pt"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/series_count"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/lantern_home_foreground_muted"
+                android:textSize="24pt" />
+
+            <TextView
+                android:id="@+id/series_record"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="24pt"
+                android:textColor="@color/lantern_home_foreground_muted"
+                android:textSize="20pt"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/series_synopsis"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18pt"
+            android:ellipsize="end"
+            android:maxLines="3"
+            android:textColor="@color/lantern_home_foreground"
+            android:textSize="26pt" />
+
+        <LinearLayout
+            android:id="@+id/series_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="30pt"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/series_play"
+                style="@style/SeriesDetailPrimaryAction"
+                android:layout_width="wrap_content"
+                android:minWidth="280pt"
+                android:paddingHorizontal="36pt"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/series_favorite"
+                style="@style/SeriesDetailButton"
+                android:layout_width="92pt"
+                android:layout_height="92pt"
+                android:layout_marginStart="24pt"
+                android:contentDescription="@string/library_favorite"
+                android:padding="26pt"
+                android:scaleType="fitCenter"
+                android:src="@drawable/series_favorite_icon"
+                android:tint="@color/series_favorite_icon_tint" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/series_secondary_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16pt"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/series_author_action"
+                style="@style/SeriesDetailPrimaryAction"
+                android:text="@string/series_author_works"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/series_remove_history"
+                style="@style/SeriesDetailPrimaryAction"
+                android:text="@string/library_remove_history"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

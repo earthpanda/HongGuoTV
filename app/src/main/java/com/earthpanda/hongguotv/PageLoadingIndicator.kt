@@ -18,7 +18,7 @@ import androidx.core.widget.doAfterTextChanged
 /** Page loading indicator with a status-label fallback for existing callers. */
 internal class PageLoadingIndicator(
     private val activity: Activity,
-    status: TextView,
+    status: TextView? = null,
     followStatusLoading: Boolean = true,
 ) {
     private val host = activity.findViewById<FrameLayout>(android.R.id.content)
@@ -49,7 +49,7 @@ internal class PageLoadingIndicator(
 
     init {
         host.addView(card, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        status.doAfterTextChanged { text ->
+        status?.doAfterTextChanged { text ->
             val message = text?.toString().orEmpty()
             if (message.startsWith("加载失败") || message.startsWith("账号资料加载失败")) {
                 android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()

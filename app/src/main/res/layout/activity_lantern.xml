@@ -23,8 +23,21 @@
                 <TextView android:id="@+id/ai_drama" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ai_drama" />
                 <TextView android:id="@+id/ranking" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_ranking" />
                 <TextView android:id="@+id/mine" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_mine" />
-                <TextView android:id="@+id/search" style="@style/LanternHomeTab" android:layout_marginStart="20pt" android:text="@string/home_search" />
             </LinearLayout>
+            <ImageButton
+                android:id="@+id/search"
+                android:layout_width="64pt"
+                android:layout_height="52pt"
+                android:layout_gravity="end|center_vertical"
+                android:background="@drawable/lantern_home_tab_background"
+                android:clickable="true"
+                android:contentDescription="@string/home_search"
+                android:focusable="true"
+                android:paddingHorizontal="12pt"
+                android:paddingVertical="6pt"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_home_search"
+                android:tint="@color/lantern_home_tab_text" />
         </FrameLayout>
         <include android:id="@+id/ranking_boards" layout="@layout/view_ranking_boards" />
         <LinearLayout android:id="@+id/library_tabs" android:layout_width="match_parent" android:layout_height="66pt"

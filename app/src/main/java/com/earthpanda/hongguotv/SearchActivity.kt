@@ -34,6 +34,7 @@ class SearchActivity : DesignPointsActivity() {
         })[HomeViewModel::class.java]
     }
     private val adapter = HomeRowAdapter(::openResult)
+    private val favoriteMenu by lazy { SeriesFavoriteMenu(this) }
     private val navigationImagePause by lazy { NavigationImagePause(this) }
     private var phoneSearchJob: Job? = null
     private var phonePanelOpen = false
@@ -110,6 +111,13 @@ class SearchActivity : DesignPointsActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::binding.isInitialized) {
             val grid = binding.list
+            if (event.keyCode == KeyEvent.KEYCODE_MENU && favoriteMenu.handleKey(event, target = {
+                    val index = adapter.focusedIndex(grid)
+                    val card = index?.let { searchViewModel.state.value.cards.getOrNull(it) }
+                    val focused = grid.findFocus()
+                    if (focused != null && card?.series != null) focused to card.series else null
+                })
+            ) return true
             if (grid.hasFocus() || event.action == KeyEvent.ACTION_UP) {
                 grid.onContentGridKey(event)
                 navigationImagePause.onKeyEvent(event, grid)

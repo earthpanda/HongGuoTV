@@ -278,9 +278,11 @@ internal class TvPlayer(
     )
     private lateinit var playbackPreferences: PlaybackPreferences
     private var speedApplied = false
+    private val favoriteButton = SeriesFavoriteButton(activity, binding.actionFavorite)
 
     private fun controlActions(): List<View> = listOf(
-        binding.actionWatchSeries, binding.actionNext, binding.actionComments, binding.actionAuthor, binding.actionDanmaku,
+        binding.actionWatchSeries, binding.actionNext, binding.actionFavorite,
+        binding.actionComments, binding.actionAuthor, binding.actionDanmaku,
     )
     private var lastFocusedAction: View? = null
 
@@ -353,6 +355,7 @@ internal class TvPlayer(
         playbackData.setQueue(queue, index, detail)
         items = queue
         itemIndex = index
+        favoriteButton.bind(detail?.summary ?: queue.getOrNull(index)?.series)
         binding.actionWatchSeries.isVisible = browsing
         binding.actionNextLabel.setText(when {
             browsing -> R.string.player_next_series
@@ -390,6 +393,7 @@ internal class TvPlayer(
         job = null
         danmakuJob?.cancel()
         activeItem = null
+        favoriteButton.bind(null)
         snapshot = PlaybackSnapshot()
         suspendedPosition = null
         suspendedPaused = false
@@ -465,6 +469,7 @@ internal class TvPlayer(
         saveProgress()
         if (panel == "comments" && activeItem?.id != item.id) closePanel()
         activeItem = item
+        favoriteButton.bind(playbackData.seriesDetail?.summary ?: item.series)
         if (panel == "menu") {
             playerMenu.updateCurrentEpisode(item.id)
             playerMenu.updateResolution(0)
