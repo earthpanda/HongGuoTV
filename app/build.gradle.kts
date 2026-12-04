@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val releaseSigningFile = providers.environmentVariable("HONGGUOTV_KEYSTORE_PROPERTIES").orNull
+    ?.let(rootProject::file) ?: rootProject.file("keystore.properties")
+val releaseSigning = releaseSigningFile.takeIf { it.isFile }?.let { signingFile ->
+    Properties().apply { signingFile.inputStream().use(::load) }
 }
 
 val episodeServiceUrl = providers.gradleProperty("episodeServiceUrl").orElse("").get().trim()
@@ -46,8 +54,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = releaseSigningFile.parentFile.resolve(
+                    requireNotNull(releaseSigning.getProperty("storeFile")) { "Release storeFile is missing" },
+                )
+                storePassword = requireNotNull(releaseSigning.getProperty("storePassword")) { "Release storePassword is missing" }
+                keyAlias = requireNotNull(releaseSigning.getProperty("keyAlias")) { "Release keyAlias is missing" }
+                keyPassword = releaseSigning.getProperty("keyPassword") ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
