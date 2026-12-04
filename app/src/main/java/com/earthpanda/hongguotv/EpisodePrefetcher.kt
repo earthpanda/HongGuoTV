@@ -108,7 +108,7 @@ internal class EpisodePrefetcher(
             val url = sources.urls.firstOrNull() ?: return null
             if (url == DEMO_MEDIA_URI || url == DEMO_COLOR_BARS_URI) return null
             recentSources.put(item.id, sources)
-            PlaybackWarmup(item.id, sources.urls, sources.resolvedAtMs, MediaProxy(url), sources.source)
+            PlaybackWarmup(item.id, sources.urls, sources.resolvedAtMs, MediaProxy(url, contentKey = sources.source?.contentKeys?.get(url)), sources.source)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {

@@ -10,7 +10,6 @@ import com.dokar.quickjs.binding.toJsObject
 import com.earthpanda.hongguotv.data.EpisodeRef
 import com.earthpanda.hongguotv.data.EpisodeSource
 import com.earthpanda.hongguotv.data.EpisodeSourceResult
-import com.earthpanda.hongguotv.hongguo.MediaContentKeys
 import com.earthpanda.hongguotv.safeUpstream
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -118,12 +117,14 @@ internal class XycvipEpisodeSource : EpisodeSource {
                     }
                     val url = media.optString("url").toHttpUrlOrNull()?.takeIf(::safeUpstream)?.toString()
                         ?: return@withLock EpisodeSourceResult.Failed("no_urls")
-                    val key = media.optString("key")
-                    if (key.isNotBlank()) {
+                    val key = media.optString("key").takeIf(String::isNotBlank)
+                    val contentKeys = if (key != null) {
                         val decoded = decodeKey(key) ?: return@withLock EpisodeSourceResult.Failed("invalid_media_key")
-                        MediaContentKeys.put(url, decoded)
+                        mapOf(url to decoded)
+                    } else {
+                        emptyMap()
                     }
-                    EpisodeSourceResult.Available(listOf(url))
+                    EpisodeSourceResult.Available(listOf(url), contentKeys)
                 }
             }
         } catch (problem: IOException) {

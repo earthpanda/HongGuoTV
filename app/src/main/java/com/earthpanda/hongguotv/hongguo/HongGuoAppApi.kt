@@ -132,7 +132,7 @@ internal class HongGuoAppApi(context: Context) {
         throw IOException("完整分集暂不可用", failure)
     }
 
-    suspend fun playbackUrls(episodeId: String, route: PlaybackRoute): List<String> {
+    suspend fun playbackUrls(episodeId: String, route: PlaybackRoute): List<PlaybackMedia> {
         if (!episodeId.matches(ID)) return emptyList()
         val who = identity()
         currentCoroutineContext().ensureActive()
@@ -151,13 +151,12 @@ internal class HongGuoAppApi(context: Context) {
         return mediaUrls(renditions)
     }
 
-    private fun mediaUrls(renditions: List<Rendition>): List<String> =
+    private fun mediaUrls(renditions: List<Rendition>): List<PlaybackMedia> =
         renditions.sortedByDescending { it.quality }.flatMap { rendition ->
             val urls = (listOf(rendition.url) + rendition.backupUrls)
                 .filter { it.toHttpUrlOrNull()?.let(::safeUpstream) == true }
-            rendition.key?.let { key -> urls.forEach { MediaContentKeys.put(it, key) } }
-            urls
-        }.distinct()
+            urls.map { PlaybackMedia(it, rendition.key) }
+        }.distinctBy(PlaybackMedia::url)
 
     suspend fun resolveMultiVideo(
         vid: String,
@@ -166,7 +165,7 @@ internal class HongGuoAppApi(context: Context) {
         userAgent: String,
         deviceLevel: Int,
         parameters: Map<String, String> = emptyMap(),
-    ): List<String> {
+    ): List<PlaybackMedia> {
         if (!vid.matches(ID)) return emptyList()
         val who = identity()
         currentCoroutineContext().ensureActive()
@@ -175,7 +174,7 @@ internal class HongGuoAppApi(context: Context) {
         ))
     }
 
-    suspend fun resolveSingleVideo(vid: String, host: String): List<String> {
+    suspend fun resolveSingleVideo(vid: String, host: String): List<PlaybackMedia> {
         if (!vid.matches(ID)) return emptyList()
         val who = identity()
         currentCoroutineContext().ensureActive()
@@ -187,7 +186,7 @@ internal class HongGuoAppApi(context: Context) {
         host: String,
         userAgent: String,
         parameters: Map<String, String> = emptyMap(),
-    ): List<String> {
+    ): List<PlaybackMedia> {
         if (!vid.matches(ID)) return emptyList()
         val who = identity()
         currentCoroutineContext().ensureActive()

@@ -68,7 +68,7 @@ internal object EpisodeStartupWarmup {
                 val (urls, source) = urlsAndSource
                 val url = urls.firstOrNull()?.takeIf { it.toHttpUrlOrNull() != null } ?: return@launch
                 ensureActive()
-                val warmup = PlaybackWarmup(itemId, urls, SystemClock.elapsedRealtime(), MediaProxy(url), source)
+                val warmup = PlaybackWarmup(itemId, urls, SystemClock.elapsedRealtime(), MediaProxy(url, contentKey = source?.contentKeys?.get(url)), source)
                 candidate = warmup
                 if (promoted) warmup.promoteRequest()
                 warmup.warm(video.durationMs)

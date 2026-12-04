@@ -9,7 +9,10 @@ import kotlinx.coroutines.ensureActive
 internal data class EpisodeRef(val seriesId: String, val episodeId: String, val number: Int? = null)
 
 internal sealed interface EpisodeSourceResult {
-    data class Available(val urls: List<String>) : EpisodeSourceResult
+    data class Available(
+        val urls: List<String>,
+        val contentKeys: Map<String, ByteArray> = emptyMap(),
+    ) : EpisodeSourceResult
     data object Unavailable : EpisodeSourceResult
     data class Failed(val reason: String) : EpisodeSourceResult
     data class Denied(val status: Int) : EpisodeSourceResult
@@ -25,6 +28,7 @@ data class ResolvedEpisodeSource(
     val urls: List<String>,
     val firstSourceId: String = sourceId,
     val remainingSourceIds: List<String> = emptyList(),
+    internal val contentKeys: Map<String, ByteArray> = emptyMap(),
 )
 
 internal class EpisodeAccessDenied(val sourceId: String, val status: Int) :
@@ -71,7 +75,10 @@ internal class EpisodeSourceResolver(private val sources: List<EpisodeSource>) {
                     val urls = result.urls.filter(String::isNotBlank).distinct()
                     if (urls.isNotEmpty()) {
                         Log.i(TAG, "$attempt result=success urls=${urls.size}")
-                        return ResolvedEpisodeSource(source.id, urls, firstSourceId, sourceIds.drop(index + 1))
+                        return ResolvedEpisodeSource(
+                            source.id, urls, firstSourceId, sourceIds.drop(index + 1),
+                            result.contentKeys,
+                        )
                     }
                     Log.w(TAG, "$attempt result=failed reason=no_urls")
                 }

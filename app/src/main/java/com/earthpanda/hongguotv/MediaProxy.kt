@@ -1,7 +1,6 @@
 package com.earthpanda.hongguotv
 
 import com.earthpanda.hongguotv.data.SeriesEpisodeService
-import com.earthpanda.hongguotv.hongguo.MediaContentKeys
 import com.earthpanda.hongguotv.hongguo.MediaCryptoPort
 import okhttp3.Call
 import okhttp3.HttpUrl
@@ -50,7 +49,7 @@ internal val MEDIA_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 /** One playback's loopback-only bridge. Serves range requests and HLS media. */
 internal class MediaProxy(private val upstream: String,
     private val validateUpstream: (HttpUrl) -> Boolean = { safeUpstream(it) || SeriesEpisodeService.acceptsDebugMedia(it) },
-    private val contentKey: ByteArray? = MediaContentKeys.get(upstream),
+    private val contentKey: ByteArray? = null,
 ) : Closeable {
     private val server = ServerSocket().apply { reuseAddress = false; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 4) }
     private val token = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")
@@ -130,8 +129,10 @@ internal class MediaProxy(private val upstream: String,
                 val state = encryptedState(key)
                 if (state != null) {
                     serveEncrypted(output, state, key, range, ifRange, parts[0] == "HEAD", route)
-                    return
+                } else {
+                    writeError(output, 502)
                 }
+                return
             }
             // A completed prefetch owns the original 200 response and its still-open
             // body. The player consumes that same response, so bytes cannot be spliced
@@ -284,7 +285,7 @@ internal class MediaProxy(private val upstream: String,
 
     private class Probe(val total: Long, val first: ByteArray, val contentType: String, val validator: Pair<String, String>?)
 
-    /** 首次请求时准备 CENC 索引；失败后固定走原明文链路，避免每次请求都重试。 */
+    /** Prepare the index once for this proxy. */
     private fun encryptedState(key: ByteArray): Crypto? {
         crypto?.let { return it }
         if (cryptoUnavailable) return null
