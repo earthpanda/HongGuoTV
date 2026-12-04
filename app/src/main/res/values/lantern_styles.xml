@@ -94,6 +94,10 @@
         <item name="android:ellipsize">end</item>
         <item name="android:textSize">28pt</item>
     </style>
+    <style name="SeriesDetailPrimaryAction" parent="SeriesDetailAction">
+        <item name="android:layout_width">735pt</item>
+        <item name="android:layout_weight">0</item>
+    </style>
     <style name="SeriesDetailHeading">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>

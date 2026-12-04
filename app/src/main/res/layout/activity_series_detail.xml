@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/series_detail_background"
+    android:background="@color/series_detail_background">
+
+<androidx.core.widget.NestedScrollView
+    android:id="@+id/series_scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
     android:clipChildren="false"
     android:fillViewport="true"
     android:focusable="false"
@@ -98,37 +103,34 @@
 
                 <TextView
                     android:id="@+id/series_play"
-                    style="@style/SeriesDetailAction"
-                    android:background="@drawable/lantern_home_tab_background"
-                    android:textColor="@color/lantern_home_tab_text"
+                    style="@style/SeriesDetailPrimaryAction"
                     android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/series_favorite"
-                    style="@style/SeriesDetailAction"
+                    style="@style/SeriesDetailPrimaryAction"
                     android:layout_marginStart="24pt"
-                    android:background="@drawable/lantern_home_tab_background"
-                    android:textColor="@color/lantern_home_tab_text"
                     android:text="@string/library_favorite" />
 
-                <TextView
-                    android:id="@+id/series_related_action"
-                    style="@style/SeriesDetailAction"
-                    android:layout_marginStart="24pt"
-                    android:text="@string/series_related"
-                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/series_secondary_actions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16pt"
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <TextView
                     android:id="@+id/series_author_action"
-                    style="@style/SeriesDetailAction"
-                    android:layout_marginStart="24pt"
+                    style="@style/SeriesDetailPrimaryAction"
                     android:text="@string/series_author_works"
                     android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/series_remove_history"
-                    style="@style/SeriesDetailAction"
-                    android:layout_marginStart="24pt"
+                    style="@style/SeriesDetailPrimaryAction"
                     android:text="@string/library_remove_history"
                     android:visibility="gone" />
             </LinearLayout>
@@ -155,7 +157,7 @@
         android:id="@+id/series_episode_heading"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="80pt"
+        android:layout_marginTop="56pt"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
@@ -173,21 +175,14 @@
             android:textSize="22pt" />
     </LinearLayout>
 
-    <HorizontalScrollView
+    <androidx.leanback.widget.HorizontalGridView
         android:id="@+id/series_groups"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="20pt"
-        android:focusable="false"
+        android:clipToPadding="false"
         android:scrollbars="none"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:id="@+id/series_group_tabs"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
+        android:visibility="gone" />
 
     <androidx.leanback.widget.VerticalGridView
         android:id="@+id/series_episodes"
@@ -206,3 +201,15 @@
         layout="@layout/view_series_shelf" />
 </LinearLayout>
 </androidx.core.widget.NestedScrollView>
+
+    <ImageView
+        android:id="@+id/series_related_hint"
+        android:layout_width="44pt"
+        android:layout_height="26pt"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="14pt"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_series_more_below"
+        android:visibility="gone" />
+
+</FrameLayout>

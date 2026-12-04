@@ -3,7 +3,6 @@
     style="@style/SeriesDetailButton"
     android:layout_width="match_parent"
     android:layout_height="78pt"
-    android:background="@drawable/series_episode_button"
     android:ellipsize="end"
     android:maxLines="1"
     android:textSize="25pt"

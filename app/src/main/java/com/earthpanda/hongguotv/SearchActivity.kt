@@ -20,7 +20,6 @@ import kotlinx.coroutines.launch
 class SearchActivity : DesignPointsActivity() {
     companion object {
         internal const val EXTRA_KEYWORD = "search_keyword"
-        private const val AUTO_PAGE_RESULT_LIMIT = 60
         private const val SUBMITTED_KEYWORD = "submitted_keyword"
         private const val PHONE_PANEL_OPEN = "phone_panel_open"
     }
@@ -177,7 +176,6 @@ class SearchActivity : DesignPointsActivity() {
     private fun requestMore(row: Int) {
         val page = searchViewModel.state.value
         if (row < 0 || !page.hasMore || page.loading || page.cards.isEmpty()) return
-        if (page.cards.size >= AUTO_PAGE_RESULT_LIMIT) return
         val lastCard = ((row + 1) * VIDEO_GRID_COLUMNS - 1).coerceAtMost(page.cards.lastIndex)
         searchViewModel.requestMore(lastCard)
     }
