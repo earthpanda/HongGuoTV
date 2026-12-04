@@ -41,6 +41,7 @@ android {
         buildConfigField("int", "DUAL_PIPELINE_PREPARE_MS", pipelineMillis("dualPipelinePrepareMs", 5_000, 500..15_000).toString())
         buildConfigField("int", "DUAL_PIPELINE_HOLD_MS", pipelineMillis("dualPipelineHoldMs", 8_000, 500..30_000).toString())
         buildConfigField("int", "DUAL_PIPELINE_BUFFER_MS", pipelineMillis("dualPipelineBufferMs", 1_500, 500..12_000).toString())
+        buildConfigField("int", "SHORT_VIDEO_BUFFER_MS", pipelineMillis("shortVideoBufferMs", 1_500, 500..12_000).toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

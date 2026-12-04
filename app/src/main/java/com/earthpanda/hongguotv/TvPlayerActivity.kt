@@ -120,7 +120,8 @@ class TvPlayerActivity : DesignPointsActivity() {
                 if (playbackData.items.isEmpty()) {
                     playbackData.loadSeriesQueue(requireNotNull(seriesId), episodeId)
                 }
-                player.playQueue(playbackData.items, playbackData.index)
+                val startupWarmup = EpisodeStartupWarmup.take(playbackData.items.getOrNull(playbackData.index)?.id)
+                player.playQueue(playbackData.items, playbackData.index, startupWarmup = startupWarmup)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -336,6 +337,7 @@ internal class TvPlayer(
         index: Int,
         browsing: Boolean = false,
         detail: SeriesDetail? = playbackData.seriesDetail,
+        startupWarmup: PlaybackWarmup? = null,
     ) {
         this.browsing = browsing
         playbackData.setQueue(queue, index, detail)
@@ -348,8 +350,10 @@ internal class TvPlayer(
             else -> R.string.player_next_video
         })
         if (activeItem?.id != queue[index].id || job?.isActive != true) {
+            if (startupWarmup != null) episodePrefetcher.offer(startupWarmup)
             startItem()
         } else {
+            startupWarmup?.close()
             if (!browsing) {
                 setControls(false)
                 if (snapshot.phase == PlaybackPhase.PLAYING) {

@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.ViewHolderTask
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import com.earthpanda.hongguotv.databinding.ActivitySeriesDetailBinding
@@ -62,6 +63,7 @@ class SeriesDetailActivity : DesignPointsActivity() {
     private var activeGroup = 0
     private var currentEpisode: String? = null
     private var progress = emptyMap<String, PlaybackProgress>()
+    private var startupWarmup: EpisodeStartupWarmup.Request? = null
     private val playerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringExtra(EXTRA_EPISODE_ID)?.let {
             currentEpisode = it
@@ -96,6 +98,9 @@ class SeriesDetailActivity : DesignPointsActivity() {
             itemAnimator = null
         }
         binding.seriesPlay.setOnClickListener { primaryAction?.episode?.let { play(it, fromEpisode = false) } }
+        binding.seriesPlay.setOnFocusChangeListener { _, focused ->
+            if (focused) preparePrimaryEpisode()
+        }
         binding.seriesFavorite.setOnClickListener {
             val series = detail?.summary ?: return@setOnClickListener
             library.setFavorite(series, !library.isFavorite(series.id))
@@ -106,6 +111,16 @@ class SeriesDetailActivity : DesignPointsActivity() {
         binding.seriesAuthorAction.setOnClickListener { focusShelf(binding.seriesAuthorWorks.shelfCards) }
         binding.seriesRetry.setOnClickListener { loadSeries(seriesId) }
         loadSeries(seriesId)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        preparePrimaryEpisode()
+    }
+
+    override fun onStop() {
+        clearStartupWarmup()
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -278,6 +293,7 @@ class SeriesDetailActivity : DesignPointsActivity() {
             }
             binding.seriesPlay.text = getString(label, action.episode.number)
         }
+        preparePrimaryEpisode()
     }
 
     private fun restoreFocus() {
@@ -338,7 +354,7 @@ class SeriesDetailActivity : DesignPointsActivity() {
             else -> R.id.series_favorite
         }
         binding.seriesEpisodes.adapter = EpisodeAdapter(
-            start, size, episodesByNumber, focusUp, currentEpisode, progress.keys,
+            start, size, episodesByNumber, focusUp, currentEpisode, progress.keys, ::prepareStartupEpisode,
         ) { number, episode ->
             if (episode?.playable == true) {
                 play(episode, fromEpisode = true)
@@ -359,7 +375,34 @@ class SeriesDetailActivity : DesignPointsActivity() {
         val seriesId = detail?.summary?.id ?: return
         if (!episode.playable) return
         openedEpisode = episode.video.id.takeIf { fromEpisode }
+        startupWarmup?.takeIf { it.itemId == episode.video.id && !it.closed }?.let {
+            startupWarmup = null
+            EpisodeStartupWarmup.offer(it)
+        }
+        clearStartupWarmup()
         playerLauncher.launch(TvPlayerActivity.seriesIntent(this, seriesId, episode.video.id))
+    }
+
+    private fun preparePrimaryEpisode() {
+        if (!::binding.isInitialized) return
+        val grid = binding.seriesEpisodes
+        val focused = if (grid.hasFocus() && grid.selectedPosition >= 0) {
+            episodesByNumber[activeGroup * EPISODES_PER_GROUP + grid.selectedPosition + 1]
+        } else null
+        prepareStartupEpisode(focused ?: primaryAction?.episode)
+    }
+
+    private fun prepareStartupEpisode(episode: SeriesEpisode?) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val video = episode?.takeIf(SeriesEpisode::playable)?.video
+        if (startupWarmup?.let { !it.closed && it.itemId == video?.id } == true) return
+        clearStartupWarmup()
+        if (video != null) startupWarmup = EpisodeStartupWarmup.Request(video, seriesPlayback, 220L)
+    }
+
+    private fun clearStartupWarmup() {
+        startupWarmup?.close()
+        startupWarmup = null
     }
 
     private class EpisodeAdapter(
@@ -369,6 +412,7 @@ class SeriesDetailActivity : DesignPointsActivity() {
         private val focusUpId: Int,
         private val currentEpisode: String?,
         private val watchedEpisodes: Set<String>,
+        private val onFocus: (SeriesEpisode?) -> Unit,
         private val onClick: (Int, SeriesEpisode?) -> Unit,
     ) : RecyclerView.Adapter<EpisodeAdapter.Holder>() {
         class Holder(val binding: ItemSeriesEpisodeBinding) : RecyclerView.ViewHolder(binding.root)
@@ -394,6 +438,7 @@ class SeriesDetailActivity : DesignPointsActivity() {
                 isSelected = id != null && id == currentEpisode
                 isActivated = episode?.playable != true
                 nextFocusUpId = if (position < EPISODE_COLUMNS) focusUpId else View.NO_ID
+                setOnFocusChangeListener { _, focused -> if (focused) onFocus(episode) }
                 setOnClickListener { onClick(number, episode) }
             }
         }
