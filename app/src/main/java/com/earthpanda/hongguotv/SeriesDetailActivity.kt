@@ -1,6 +1,5 @@
 package com.earthpanda.hongguotv
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
@@ -67,7 +66,6 @@ class SeriesDetailActivity : DesignPointsActivity() {
     private lateinit var loadingIndicator: PageLoadingIndicator
     private val content get() = (application as HongGuoTvApplication).container.content
     private val seriesPlayback get() = (application as HongGuoTvApplication).container.seriesPlayback
-    private val library get() = (application as HongGuoTvApplication).container.library
     private val favoriteMenu by lazy { SeriesFavoriteMenu(this) }
     private var detail: SeriesDetail? = null
     private var episodes = emptyList<SeriesEpisode>()
@@ -276,18 +274,6 @@ class SeriesDetailActivity : DesignPointsActivity() {
         val item = cards.findContainingViewHolder(focused) ?: return null
         val series = (cards.adapter as? ShelfAdapter)?.seriesAt(item.bindingAdapterPosition) ?: return null
         return focused to series
-    }
-
-    private fun confirmHistoryRemoval(seriesId: String) {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.library_remove_history)
-            .setMessage(R.string.library_remove_history_hint)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.library_remove) { _, _ ->
-                library.removeHistory(seriesId)
-                finish()
-            }
-            .show()
     }
 
     private suspend fun updatePrimaryAction() {
@@ -513,7 +499,9 @@ class SeriesDetailActivity : DesignPointsActivity() {
         init {
             binding.seriesPlay.setOnClickListener { primaryAction?.episode?.let { play(it, fromEpisode = false) } }
             binding.seriesPlay.setOnFocusChangeListener { _, focused -> if (focused) preparePrimaryEpisode() }
-            binding.seriesRemoveHistory.setOnClickListener { detail?.summary?.id?.let(::confirmHistoryRemoval) }
+            binding.seriesRemoveHistory.setOnClickListener {
+                detail?.summary?.id?.let { confirmHistoryRemoval(it, ::finish) }
+            }
             binding.seriesAuthorAction.setOnClickListener { focusShelf(Section.AUTHOR) }
         }
 

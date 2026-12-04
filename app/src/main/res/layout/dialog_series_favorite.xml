@@ -27,4 +27,16 @@
         android:drawablePadding="12pt"
         android:drawableTint="@color/player_menu_cell_text"
         android:textSize="22pt" />
+
+    <TextView
+        android:id="@+id/favorite_menu_remove_history"
+        style="@style/PlayerMenuCell"
+        android:layout_width="match_parent"
+        android:layout_height="52pt"
+        android:layout_marginTop="8pt"
+        android:gravity="start|center_vertical"
+        android:paddingHorizontal="14pt"
+        android:text="@string/library_remove_history"
+        android:textSize="22pt"
+        android:visibility="gone" />
 </LinearLayout>

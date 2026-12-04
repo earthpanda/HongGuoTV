@@ -210,12 +210,15 @@ class LanternActivity : DesignPointsActivity() {
         val page = homeViewModel.state.value
         if (page.section != targetSection) return false
         val series = page.cards.getOrNull(index)?.series ?: return false
+        val onHistoryRemoved: (() -> Unit)? = if (targetSection == Section.HISTORY) {
+            { refreshLibraryFocus(LibrarySelection(targetSection, series.id, index)) }
+        } else null
         return favoriteMenu.handleKey(event, target = {
             grid.findFocus()?.takeIf {
                 section == targetSection && grid === activeGrid && adapter.focusedIndex(grid) == index &&
                     homeViewModel.state.value.cards.getOrNull(index)?.id == series.id
             }?.let { it to series }
-        }) {
+        }, onHistoryRemoved = onHistoryRemoved) {
             if (section == Section.FAVORITES && targetSection == section && tabLoadJob == null) {
                 refreshLibraryFocus(LibrarySelection(section, series.id, index))
             }

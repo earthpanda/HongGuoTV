@@ -1,5 +1,6 @@
 package com.earthpanda.hongguotv
 
+import android.app.AlertDialog
 import android.app.Dialog
 import android.database.sqlite.SQLiteException
 import android.graphics.Color
@@ -33,6 +34,7 @@ internal class SeriesFavoriteMenu(private val activity: DesignPointsActivity) : 
     fun handleKey(
         event: KeyEvent,
         target: () -> Pair<View, SeriesSummary>?,
+        onHistoryRemoved: (() -> Unit)? = null,
         onChanged: () -> Unit = {},
     ): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_MENU) return false
@@ -48,13 +50,19 @@ internal class SeriesFavoriteMenu(private val activity: DesignPointsActivity) : 
                 val current = target()
                 if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     current != null && current.first === anchor && current.second.id == series.id
-                ) show(anchor, series, saved, onChanged)
+                ) show(anchor, series, saved, onHistoryRemoved, onChanged)
             }
         }
         return true
     }
 
-    private fun show(anchor: View, series: SeriesSummary, saved: Boolean, onChanged: () -> Unit) {
+    private fun show(
+        anchor: View,
+        series: SeriesSummary,
+        saved: Boolean,
+        onHistoryRemoved: (() -> Unit)?,
+        onChanged: () -> Unit,
+    ) {
         val popup = Dialog(activity, android.R.style.Theme_Material_Dialog)
         popup.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val binding = DialogSeriesFavoriteBinding.inflate(activity.layoutInflater)
@@ -77,6 +85,13 @@ internal class SeriesFavoriteMenu(private val activity: DesignPointsActivity) : 
                     action.isClickable = true
                     activity.showFavoriteError(error)
                 }
+            }
+        }
+        binding.favoriteMenuRemoveHistory.apply {
+            visibility = if (onHistoryRemoved == null) View.GONE else View.VISIBLE
+            setOnClickListener {
+                popup.dismiss()
+                activity.confirmHistoryRemoval(series.id) { onHistoryRemoved?.invoke() }
             }
         }
         popup.setContentView(binding.root)
@@ -141,6 +156,18 @@ internal class SeriesFavoriteMenu(private val activity: DesignPointsActivity) : 
         opening?.cancel()
         dialog?.dismiss()
     }
+}
+
+internal fun DesignPointsActivity.confirmHistoryRemoval(seriesId: String, onRemoved: () -> Unit) {
+    AlertDialog.Builder(this)
+        .setTitle(R.string.library_remove_history)
+        .setMessage(R.string.library_remove_history_hint)
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(R.string.library_remove) { _, _ ->
+            (application as HongGuoTvApplication).container.library.removeHistory(seriesId)
+            onRemoved()
+        }
+        .show()
 }
 
 internal fun DesignPointsActivity.showFavoriteError(error: SQLiteException) {
