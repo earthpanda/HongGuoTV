@@ -38,6 +38,7 @@ internal suspend fun resolveAppEpisodeUrls(load: suspend () -> List<PlaybackMedi
     return EpisodeSourceResult.Available(
         media.map(PlaybackMedia::url),
         media.mapNotNull { candidate -> candidate.key?.let { candidate.url to it } }.toMap(),
+        media.filter { it.quality > 0 }.associate { it.url to it.quality },
     )
 }
 

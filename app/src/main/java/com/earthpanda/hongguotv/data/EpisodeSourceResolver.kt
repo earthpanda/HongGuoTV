@@ -12,6 +12,7 @@ internal sealed interface EpisodeSourceResult {
     data class Available(
         val urls: List<String>,
         val contentKeys: Map<String, ByteArray> = emptyMap(),
+        val qualityByUrl: Map<String, Int> = emptyMap(),
     ) : EpisodeSourceResult
     data object Unavailable : EpisodeSourceResult
     data class Failed(val reason: String) : EpisodeSourceResult
@@ -29,6 +30,7 @@ data class ResolvedEpisodeSource(
     val firstSourceId: String = sourceId,
     val remainingSourceIds: List<String> = emptyList(),
     internal val contentKeys: Map<String, ByteArray> = emptyMap(),
+    internal val qualityByUrl: Map<String, Int> = emptyMap(),
 )
 
 internal class EpisodeAccessDenied(val sourceId: String, val status: Int) :
@@ -77,7 +79,7 @@ internal class EpisodeSourceResolver(private val sources: List<EpisodeSource>) {
                         Log.i(TAG, "$attempt result=success urls=${urls.size}")
                         return ResolvedEpisodeSource(
                             source.id, urls, firstSourceId, sourceIds.drop(index + 1),
-                            result.contentKeys,
+                            result.contentKeys, result.qualityByUrl,
                         )
                     }
                     Log.w(TAG, "$attempt result=failed reason=no_urls")

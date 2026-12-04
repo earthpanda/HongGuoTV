@@ -155,7 +155,7 @@ internal class HongGuoAppApi(context: Context) {
         renditions.sortedByDescending { it.quality }.flatMap { rendition ->
             val urls = (listOf(rendition.url) + rendition.backupUrls)
                 .filter { it.toHttpUrlOrNull()?.let(::safeUpstream) == true }
-            urls.map { PlaybackMedia(it, rendition.key) }
+            urls.map { PlaybackMedia(it, rendition.key, rendition.quality) }
         }.distinctBy(PlaybackMedia::url)
 
     suspend fun resolveMultiVideo(

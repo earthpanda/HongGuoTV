@@ -22,6 +22,7 @@ internal class PlayerMenu(
     private val binding: ViewPlayerMenuBinding,
     private val preferences: PlaybackPreferences,
     private val selectEpisode: (SeriesEpisode) -> Unit,
+    private val selectQuality: (Int?) -> Unit,
     private val setSpeed: (Float, () -> Unit) -> Unit,
     private val setPicture: () -> Unit,
     private val setDanmaku: (Boolean) -> Unit,
@@ -44,8 +45,11 @@ internal class PlayerMenu(
     private var currentEpisodeId: String? = null
     private var posterUrl: String? = null
     private var height = 0
+    private var qualities = emptyList<Int>()
+    private var selectedQuality: Int? = null
     private var timerMinutes = 0
-    private lateinit var resolution: TextView
+    private lateinit var qualityRows: LinearLayout
+    private var qualityButtons = emptyList<TextView>()
     private var firstSetting: TextView? = null
     private var timerButtons = emptyList<TextView>()
 
@@ -69,11 +73,14 @@ internal class PlayerMenu(
         }
         binding.menuSettingsTab.setOnClickListener {
             showTab(settings = true)
-            firstSetting?.requestFocus()
+            focusFirstSetting()
         }
     }
 
-    fun show(detail: SeriesDetail?, item: CardItem?, settings: Boolean, videoHeight: Int, timer: Int, danmakuAvailable: Boolean) {
+    fun show(
+        detail: SeriesDetail?, item: CardItem?, settings: Boolean, videoHeight: Int, timer: Int,
+        danmakuAvailable: Boolean, availableQualities: List<Int>, selectedQuality: Int?,
+    ) {
         val title = detail?.summary?.title ?: item?.title.orEmpty()
         val synopsis = detail?.synopsis.orEmpty()
         val cover = detail?.summary?.coverUrl ?: item?.cover
@@ -98,6 +105,8 @@ internal class PlayerMenu(
         episodes.replace(episodesByGroup[activeGroup].orEmpty())
         updateCurrentEpisode(item?.id)
         height = videoHeight
+        qualities = availableQualities
+        this.selectedQuality = selectedQuality
         timerMinutes = timer
         buildSettings(danmakuAvailable)
         binding.root.isVisible = true
@@ -124,10 +133,18 @@ internal class PlayerMenu(
         }
     }
 
-    fun updateResolution(videoHeight: Int) {
-        if (height == videoHeight) return
+    fun updateResolution(videoHeight: Int, availableQualities: List<Int>, selected: Int?) {
+        if (height == videoHeight && qualities == availableQualities && selectedQuality == selected) return
+        val changed = qualities != availableQualities
         height = videoHeight
-        if (::resolution.isInitialized) resolution.text = resolutionLabel()
+        qualities = availableQualities
+        selectedQuality = selected
+        if (!::qualityRows.isInitialized) return
+        if (changed) {
+            val hadFocus = qualityRows.hasFocus()
+            buildQualityRows()
+            if (hadFocus) focusFirstSetting()
+        } else updateQualityButtons()
     }
 
     fun clearTimer() {
@@ -157,7 +174,7 @@ internal class PlayerMenu(
                     focusEpisode()
                     true
                 }
-                binding.menuSettingsTab.hasFocus() -> firstSetting?.requestFocus() == true
+                binding.menuSettingsTab.hasFocus() -> focusFirstSetting()
                 else -> false
             }
             else -> false
@@ -199,8 +216,11 @@ internal class PlayerMenu(
     private fun buildSettings(danmakuAvailable: Boolean) {
         binding.menuSettingsRows.removeAllViews()
         section(R.string.player_menu_video)
-        resolution = cell(resolutionLabel(), enabled = false)
-        addRow(R.string.player_menu_resolution, listOf(resolution))
+        qualityRows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        binding.menuSettingsRows.addView(qualityRows, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+        buildQualityRows()
         val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         choices(R.string.player_menu_speed, speeds.map { if (it == 1f) "1×" else "${it}×" },
             speeds.indexOf(preferences.speed), first = true) { index, confirm ->
@@ -225,6 +245,49 @@ internal class PlayerMenu(
             cell(context.getString(R.string.player_menu_restart)).apply { setOnClickListener { restart() } },
         ))
     }
+
+    private fun focusFirstSetting() =
+        (qualityButtons.firstOrNull { it.isFocusable } ?: firstSetting)?.requestFocus() == true
+
+    private fun buildQualityRows() {
+        qualityRows.removeAllViews()
+        if (qualities.size < 2) {
+            val info = cell(resolutionLabel(), enabled = false)
+            qualityButtons = listOf(info)
+            addRow(R.string.player_menu_resolution, qualityButtons, qualityRows)
+            return
+        }
+        val choices = listOf(null) + qualities
+        qualityButtons = choices.map { quality ->
+            cell(quality?.let { "${it}p" } ?: autoResolutionLabel()).apply {
+                setBackgroundResource(R.drawable.player_menu_quality_cell)
+                setTextColor(context.getColorStateList(R.color.player_menu_quality_text))
+                setOnClickListener { selectQuality(quality) }
+            }
+        }
+        qualityButtons.chunked(5).forEachIndexed { row, buttons ->
+            if (row == 0) buttons.forEach { it.nextFocusUpId = binding.menuSettingsTab.id }
+            addRow(if (row == 0) R.string.player_menu_resolution else null, buttons, qualityRows)
+        }
+        updateQualityButtons()
+    }
+
+    private fun updateQualityButtons() {
+        if (qualities.size < 2) {
+            qualityButtons.firstOrNull()?.text = resolutionLabel()
+            return
+        }
+        qualityButtons.firstOrNull()?.text = autoResolutionLabel()
+        val index = qualities.indexOf(selectedQuality) + 1
+        qualityButtons.forEachIndexed { buttonIndex, button ->
+            val selected = buttonIndex == index
+            button.isSelected = selected
+            button.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        }
+    }
+
+    private fun autoResolutionLabel() = if (height > 0) context.getString(R.string.player_menu_quality_auto_value, height)
+        else context.getString(R.string.player_menu_quality_auto)
 
     private fun addDanmakuSettings() {
         section(R.string.player_menu_danmaku)
@@ -287,7 +350,9 @@ internal class PlayerMenu(
         return buttons
     }
 
-    private fun addRow(@StringRes label: Int?, buttons: List<TextView>) {
+    private fun addRow(
+        @StringRes label: Int?, buttons: List<TextView>, parent: LinearLayout = binding.menuSettingsRows,
+    ) {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -304,7 +369,7 @@ internal class PlayerMenu(
                 if (index > 0) marginStart = points(7f)
             })
         }
-        binding.menuSettingsRows.addView(row, LinearLayout.LayoutParams(
+        parent.addView(row, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { bottomMargin = points(8f) })
     }

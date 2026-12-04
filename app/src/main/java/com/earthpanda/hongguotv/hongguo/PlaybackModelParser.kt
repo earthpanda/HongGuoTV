@@ -92,17 +92,10 @@ internal object PlaybackModelParser {
                 val width = entry.optInt("vwidth", entry.optInt("width", meta?.optInt("vwidth", 0) ?: 0))
                 val height = entry.optInt("vheight", entry.optInt("height", meta?.optInt("vheight", 0) ?: 0))
                 val dimensions = if (width > 0 && height > 0) minOf(width, height).toString() else ""
-                val quality = qualityNumber(
-                    entry.str("quality_desc")
-                        .ifEmpty { meta?.str("definition").orEmpty() }
-                        .ifEmpty { dimensions.ifEmpty {
-                            entry.str("height").ifEmpty {
-                                entry.str("vheight").ifEmpty {
-                                    entry.str("quality").ifEmpty { name }
-                                }
-                            }
-                        } },
-                )
+                val quality = listOf(
+                    entry.str("quality_desc"), meta?.str("definition").orEmpty(), dimensions,
+                    entry.str("height"), entry.str("vheight"), entry.str("quality"), name,
+                ).firstNotNullOfOrNull { qualityNumber(it).takeIf { number -> number in 144..4320 } } ?: 0
                 val label = entry.str("codec_type")
                     .ifEmpty { meta?.str("codec_type").orEmpty() }.lowercase()
                 Rendition(

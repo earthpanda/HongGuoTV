@@ -20,6 +20,17 @@ internal data class ResolvedSources(
     val source: ResolvedEpisodeSource? = null,
 ) {
     val sourceId get() = source?.sourceId
+    val qualities get() = urls.mapNotNull(::qualityOf).distinct().sortedDescending()
+
+    fun qualityOf(url: String): Int? = source?.qualityByUrl?.get(url)
+
+    fun preferQuality(maxHeight: Int?): ResolvedSources {
+        if (maxHeight == null) return this
+        val available = qualities
+        val target = available.firstOrNull { it <= maxHeight } ?: available.lastOrNull() ?: return this
+        return copy(urls = urls.sortedBy { if (qualityOf(it) == target) 0 else 1 })
+    }
+
     fun isRecent() = SystemClock.elapsedRealtime() - resolvedAtMs < RECENT_PLAYBACK_SOURCE_MS
 
     fun matchesPreference(preferredSourceId: String?) =

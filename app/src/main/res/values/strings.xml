@@ -56,6 +56,9 @@
     <string name="player_menu_resolution">分辨率</string>
     <string name="player_menu_resolution_value">%1$dp · 当前片源</string>
     <string name="player_menu_resolution_unknown">随片源</string>
+    <string name="player_menu_quality_auto">自动</string>
+    <string name="player_menu_quality_auto_value">自动 · %1$dp</string>
+    <string name="player_menu_quality_fallback">%1$dp 加载失败，已切换到可用清晰度</string>
     <string name="player_menu_speed">倍速</string>
     <string name="player_menu_picture_mode">画面</string>
     <string name="player_menu_danmaku_display">显示</string>

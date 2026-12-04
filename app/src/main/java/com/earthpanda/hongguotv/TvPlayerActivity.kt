@@ -193,6 +193,14 @@ internal class TvPlayer(
     private var itemIndex = 0
     private var handledEnd = false
     private var activeItem: CardItem? = null
+    private var activeSources: ResolvedSources? = null
+    private var requestedQuality: Int? = null
+    private var playingQuality: Int? = null
+    private val automaticQualityLimit = 720.takeIf {
+        android.os.Build.MODEL.equals("DBBOX-A2", ignoreCase = true) &&
+            android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+    }
+    private val preferredQuality get() = requestedQuality ?: automaticQualityLimit
     private var danmakuEnabled = false
     private var danmakuMessages = emptyList<DanmakuMessage>()
     private var lastDanmakuPosition = -1L
@@ -273,7 +281,7 @@ internal class TvPlayer(
         lifecycle = lifecycle,
         isForeground = { playbackForeground },
         preferredSourceId = { playbackData.preferredEpisodeSourceId },
-        resolve = { resolveSources(it) },
+        resolve = { resolveSources(it).preferQuality(preferredQuality) },
         prepareStandby = ::prepareStandby,
         discardStandby = pipeline::discard,
     )
@@ -297,7 +305,7 @@ internal class TvPlayer(
         danmakuEnabled = playbackPreferences.danmakuEnabled
         applyDanmakuAppearance()
         playerMenu = PlayerMenu(
-            binding.playerMenu, playbackPreferences, ::selectEpisode, ::setPlaybackSpeed,
+            binding.playerMenu, playbackPreferences, ::selectEpisode, ::selectQuality, ::setPlaybackSpeed,
             ::placePicture, ::setDanmaku, ::applyDanmakuAppearance, ::setStopTimer, ::restartEpisode,
         )
         timerMinutes = savedInstanceState?.getInt(STATE_MENU_TIMER) ?: 0
@@ -394,6 +402,8 @@ internal class TvPlayer(
         job = null
         danmakuJob?.cancel()
         activeItem = null
+        activeSources = null
+        playingQuality = null
         favoriteButton.bind(null)
         snapshot = PlaybackSnapshot()
         suspendedPosition = null
@@ -455,7 +465,7 @@ internal class TvPlayer(
         replacedProxies.clear()
     }
 
-    private fun startItem() {
+    private fun startItem(sourceOverride: ResolvedSources? = null) {
         val item = items.getOrNull(itemIndex) ?: return
         if (!playbackForeground) {
             needsStart = true
@@ -465,7 +475,16 @@ internal class TvPlayer(
         val generation = ++playbackGeneration
         onPlaybackFrame = null
         val startedAt = SystemClock.elapsedRealtime()
-        val nextCandidate = episodePrefetcher.take(item.id)
+        val quality = preferredQuality
+        val nextCandidate = episodePrefetcher.take(item.id)?.let { candidate ->
+            val candidateSources = ResolvedSources(candidate.urls, candidate.resolvedAtMs, candidate.source)
+            if (sourceOverride == null && candidateSources.preferQuality(quality).urls.firstOrNull() == candidate.urls.firstOrNull()) {
+                candidate
+            } else {
+                candidate.close()
+                null
+            }
+        }
         val wasWarmed = nextCandidate?.warmed == true
         saveProgress()
         val previousItem = activeItem
@@ -473,10 +492,12 @@ internal class TvPlayer(
         val sameSeries = seriesId != null && seriesId == (previousItem?.series?.id ?: previousItem?.video?.seriesId)
         if (panel == "comments" && activeItem?.id != item.id) closePanel()
         activeItem = item
+        activeSources = sourceOverride
+        playingQuality = null
         favoriteButton.bind(playbackData.seriesDetail?.summary ?: item.series)
         if (panel == "menu") {
             playerMenu.updateCurrentEpisode(item.id)
-            playerMenu.updateResolution(0)
+            playerMenu.updateResolution(0, availableQualities(), requestedQuality)
         }
         job?.cancel()
         danmakuJob?.cancel(); danmakuMessages = emptyList(); lastDanmakuPosition = -1
@@ -543,8 +564,9 @@ internal class TvPlayer(
                 val resume = item.video?.let { playbackData.resumeProgress(it) }
                 restoreMs = positionToRestore ?: resume?.positionMs ?: 0L
                 android.util.Log.i("LanternPlayback", "switch prepared elapsedMs=${SystemClock.elapsedRealtime() - startedAt} restore=${restoreMs > 1000}")
-                val preloadedSources = episodePrefetcher.sourcesFor(item.id, nextCandidate)
-                var sources = preloadedSources ?: resolveSources(item)
+                val preloadedSources = sourceOverride?.takeIf { it.isRecent() }
+                    ?: episodePrefetcher.sourcesFor(item.id, nextCandidate)
+                var sources = (preloadedSources ?: resolveSources(item)).preferQuality(quality)
                 check(item.liveRoom != null || sources.urls.isNotEmpty()) { "该分集暂不可播放" }
                 var refreshedSources = false
                 android.util.Log.i("LanternPlayback", "switch source elapsedMs=${SystemClock.elapsedRealtime() - startedAt} source=${sources.sourceId} candidates=${sources.urls.size} preloaded=${preloadedSources != null}")
@@ -553,11 +575,14 @@ internal class TvPlayer(
                 var retriedStartup = false
                 var lastPosition = restoreMs
                 while (true) {
+                activeSources = sources
                 val useStandby = retries == 0 && !refreshedSources && !outputFallback &&
                     preparedPlayer != null && player === preparedPlayer
                 val mediaUrl = item.liveRoom?.let {
                     playbackData.resolveLive(it).streamUrl
                 } ?: sources.urls.takeIf { it.isNotEmpty() }?.let { it[retries % it.size] } ?: item.url
+                playingQuality = sources.qualityOf(mediaUrl)
+                if (panel == "menu") playerMenu.updateResolution(0, availableQualities(), menuSelectedQuality())
                 if (!useStandby && !pipeline.awaitActiveOutput()) {
                     unavailableMessage = "视频输出暂不可用，请稍后重试"
                     skipUnavailable = false
@@ -585,7 +610,9 @@ internal class TvPlayer(
                 }
                 val duration = resume?.durationMs ?: item.video?.durationMs ?: 0L
                 val initialPosition = restoreMs.takeIf {
-                    !item.live && it > 1_000L && it < duration - 3_000L
+                    !item.live && if (sourceOverride != null) {
+                        it > 0L && (duration <= 0L || it < duration)
+                    } else it > 1_000L && it < duration - 3_000L
                 } ?: 0L
                 val result = if (useStandby) CommandResult.Accepted
                     else loadSource(created, bridge, item.live, demoResource, initialPosition, playWhenReady)
@@ -670,6 +697,12 @@ internal class TvPlayer(
                     }
                     if (hasPicture && value.phase == PlaybackPhase.PLAYING && !attemptPlayed) {
                         attemptPlayed = true
+                        android.util.Log.i("LanternPlayback",
+                            "quality requested=${requestedQuality ?: "auto"} active=${playingQuality ?: videoResolution()} available=${sources.qualities.joinToString(",")}")
+                        if (sourceOverride != null && requestedQuality != null && playingQuality != requestedQuality) {
+                            Toast.makeText(activity, getString(R.string.player_menu_quality_fallback, requestedQuality!!),
+                                Toast.LENGTH_SHORT).show()
+                        }
                         android.util.Log.i("LanternPlayback", "playing elapsedMs=${SystemClock.elapsedRealtime() - startedAt} warmed=$wasWarmed standby=$useStandby")
                         onEpisodePlaying(item.id)
                         searchingForPicture = false
@@ -743,7 +776,7 @@ internal class TvPlayer(
                     renderPosition()
                     scheduleControlsHide()
                     placePicture()
-                    if (panel == "menu") playerMenu.updateResolution(videoResolution())
+                    if (panel == "menu") playerMenu.updateResolution(menuVideoResolution(), availableQualities(), menuSelectedQuality())
                     value.phase == PlaybackPhase.FAILED
                 }
                 val code = rejection?.code ?: failure.failure?.code
@@ -767,7 +800,7 @@ internal class TvPlayer(
                     preloadedSources != null && !refreshedSources
                 ) {
                     refreshedSources = true
-                    val fresh = resolveSources(item)
+                    val fresh = resolveSources(item).preferQuality(quality)
                     if (fresh.urls.isNotEmpty() && (fresh.urls != sources.urls || retries > 0)) {
                         sources = fresh
                         retries = 0
@@ -822,7 +855,7 @@ internal class TvPlayer(
                 val sourceExhausted = sourceFailure && sourceId != null && retries >= sources.urls.lastIndex
                 if (sourceExhausted) {
                     android.util.Log.w("EpisodeSource", "item=${item.id} source=$sourceId result=media_failed code=$code missingVideo=$missingVideo shortPreview=$shortPreview")
-                    val next = resolveSources(item, previousSource = sources.source)
+                    val next = resolveSources(item, previousSource = sources.source).preferQuality(quality)
                     if (next.urls.isNotEmpty()) {
                         sources = next
                         retries = 0
@@ -881,7 +914,7 @@ internal class TvPlayer(
             unavailableMessage?.let { message ->
                 yield()
                 if (generation == playbackGeneration && queuedEpisodeIndex == null) {
-                    handleUnavailable(message, skipUnavailable, sameSeries)
+                    handleUnavailable(message, skipUnavailable && sourceOverride == null, sameSeries)
                 }
             }
         }
@@ -1225,7 +1258,31 @@ internal class TvPlayer(
         cancelRemoteSeek()
         showPanel("menu")
         val danmakuAvailable = item.video?.let(playbackData::supportsEpisodeSocial) == true
-        playerMenu.show(playbackData.seriesDetail, item, settings, videoResolution(), timerMinutes, danmakuAvailable)
+        playerMenu.show(
+            playbackData.seriesDetail, item, settings, menuVideoResolution(), timerMinutes, danmakuAvailable,
+            availableQualities(), menuSelectedQuality(),
+        )
+    }
+
+    private fun availableQualities() = if (activeItem?.live == false) activeSources?.qualities.orEmpty() else emptyList()
+
+    private fun menuVideoResolution() = if (videoResolution() > 0) playingQuality ?: videoResolution() else 0
+
+    private fun menuSelectedQuality() = playingQuality.takeIf { requestedQuality != null }
+
+    private fun selectQuality(quality: Int?) {
+        val sources = activeSources ?: return
+        if (!playbackForeground || availableQualities().size < 2 ||
+            quality != null && quality !in sources.qualities
+        ) return
+        val previous = requestedQuality
+        if (quality == previous && (quality == null || quality == playingQuality)) return
+        requestedQuality = quality
+        closePanel()
+        if (quality != null && quality == playingQuality) return
+        suspendedPosition = snapshot.positionMs.takeIf { it > 0 } ?: restoreMs
+        suspendedPaused = snapshot.phase == PlaybackPhase.PAUSED
+        startItem(sourceOverride = sources)
     }
 
     private fun selectEpisode(episode: SeriesEpisode) {
