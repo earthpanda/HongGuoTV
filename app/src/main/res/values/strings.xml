@@ -71,6 +71,7 @@
     <string name="player_menu_speed_unavailable">当前视频暂不支持此倍速</string>
     <string name="player_menu_speed_unconfirmed">倍速切换未确认</string>
     <string name="player_no_video_stream">没有视频流</string>
+    <string name="player_episode_load_failed">本集加载失败</string>
     <string name="player_comments">评论</string>
     <string name="player_comments_count">评论 %1$d</string>
     <string name="player_comments_loading">正在加载评论</string>
@@ -81,6 +82,7 @@
     <string name="library_favorite">收藏</string>
     <string name="library_unfavorite">取消收藏</string>
     <string name="library_favorite_error">暂时无法读取或更新收藏，请重试</string>
+    <string name="library_history_error">暂时无法读取或更新观看记录，请重试</string>
     <string name="library_empty_history">暂无观看记录</string>
     <string name="library_empty_favorites">暂无收藏，打开剧集详情即可收藏</string>
     <string name="library_episode_progress">第 %1$d 集 · %2$s / %3$s</string>

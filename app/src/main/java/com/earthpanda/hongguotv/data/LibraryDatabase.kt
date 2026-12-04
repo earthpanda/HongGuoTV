@@ -11,7 +11,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** Local library database. Call from an IO dispatcher. */
-internal class FavoritesDatabase(context: Context) : SQLiteOpenHelper(context, "library.db", null, 1) {
+internal class LibraryDatabase(private val context: Context) : SQLiteOpenHelper(context, "library.db", null, 2) {
     private val legacy = context.getSharedPreferences("hongguo_tv_library", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -25,6 +25,7 @@ internal class FavoritesDatabase(context: Context) : SQLiteOpenHelper(context, "
             )
             """.trimIndent(),
         )
+        PlaybackProgressStore.createTable(db, context)
         // SQLiteOpenHelper creates the schema and imports the existing list in one transaction.
         val stored = legacy.getString("favorites", null) ?: return
         val series = try {
@@ -37,7 +38,16 @@ internal class FavoritesDatabase(context: Context) : SQLiteOpenHelper(context, "
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Missing library database migration from $oldVersion to $newVersion")
+        check(oldVersion == 1 && newVersion == 2) {
+            "Missing library database migration from $oldVersion to $newVersion"
+        }
+        PlaybackProgressStore.createTable(db, context)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        // SQLiteOpenHelper commits the migration before onOpen, including on first launch after an upgrade.
+        PlaybackProgressStore.deleteLegacyProgress(context)
     }
 
     fun all(): List<SeriesSummary> = readableDatabase.rawQuery(

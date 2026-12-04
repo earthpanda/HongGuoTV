@@ -125,33 +125,28 @@ internal class HomeViewModel(
     }
 
     fun refreshLibrary(section: HomeSection, onRefreshed: (() -> Unit)? = null) {
+        if (!section.isLibrary) return
         if (onRefreshed == null && libraryLoad?.isActive == true && mutableState.value.section == section) return
         libraryLoad?.cancel()
         val limit = libraryLimits[section] ?: LIBRARY_PAGE_SIZE * INITIAL_FEED_PAGES
-        when (section) {
-            HomeSection.HISTORY -> {
-                libraryCards = library.continueWatching().map { cardForSeries(it.series).copy(watching = it) }
-                publishLibrary(section, limit)
-                onRefreshed?.invoke()
-            }
-            HomeSection.FAVORITES -> {
-                if (mutableState.value.section != section || mutableState.value.cards.isEmpty()) {
-                    libraryCards = emptyList()
-                    mutableState.value = HomePageState(section, loading = true, hasMore = false)
+        if (mutableState.value.section != section || mutableState.value.cards.isEmpty()) {
+            libraryCards = emptyList()
+            mutableState.value = HomePageState(section, loading = true, hasMore = false)
+        }
+        libraryLoad = viewModelScope.launch {
+            try {
+                libraryCards = if (section == HomeSection.HISTORY) {
+                    library.continueWatching().map { cardForSeries(it.series).copy(watching = it) }
+                } else {
+                    library.favorites().map(::cardForSeries)
                 }
-                libraryLoad = viewModelScope.launch {
-                    try {
-                        libraryCards = library.favorites().map(::cardForSeries)
-                    } catch (error: SQLiteException) {
-                        Log.e("LocalLibrary", "Could not load favorites", error)
-                        mutableState.value = mutableState.value.copy(loading = false, error = error.message.orEmpty())
-                        return@launch
-                    }
-                    publishLibrary(section, libraryLimits[section] ?: limit)
-                    onRefreshed?.invoke()
-                }
+            } catch (error: SQLiteException) {
+                Log.e("LocalLibrary", "Could not load ${section.name}", error)
+                mutableState.value = mutableState.value.copy(loading = false, error = error.message.orEmpty())
+                return@launch
             }
-            else -> Unit
+            publishLibrary(section, libraryLimits[section] ?: limit)
+            onRefreshed?.invoke()
         }
     }
 

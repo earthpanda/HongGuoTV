@@ -580,6 +580,7 @@ class LanternActivity : DesignPointsActivity() {
                 binding.libraryEmpty.isVisible = page.cards.isEmpty() && !page.loading
                 binding.libraryEmpty.setText(
                     when {
+                        page.error != null && section == Section.HISTORY -> R.string.library_history_error
                         page.error != null -> R.string.library_favorite_error
                         section == Section.HISTORY -> R.string.library_empty_history
                         else -> R.string.library_empty_favorites

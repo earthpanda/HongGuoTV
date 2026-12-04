@@ -164,8 +164,15 @@ internal fun DesignPointsActivity.confirmHistoryRemoval(seriesId: String, onRemo
         .setMessage(R.string.library_remove_history_hint)
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(R.string.library_remove) { _, _ ->
-            (application as HongGuoTvApplication).container.library.removeHistory(seriesId)
-            onRemoved()
+            lifecycleScope.launch {
+                try {
+                    (application as HongGuoTvApplication).container.library.removeHistory(seriesId)
+                    onRemoved()
+                } catch (error: SQLiteException) {
+                    Log.e("LocalLibrary", "Could not remove playback history", error)
+                    Toast.makeText(this@confirmHistoryRemoval, R.string.library_history_error, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         .show()
 }

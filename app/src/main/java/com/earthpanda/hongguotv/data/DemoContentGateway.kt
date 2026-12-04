@@ -83,7 +83,7 @@ internal class DemoContentGateway(
         }
     }
 
-    fun historySeries(video: ShortVideo): HistorySeries? = episodeSeries[video.id]
+    fun historySeries(videoId: String): HistorySeries? = episodeSeries[videoId]
 
     override suspend fun recommendations(page: Int) =
         recommended.seriesPage((page.toLong() - 1).coerceAtLeast(0) * PAGE_SIZE)
@@ -139,7 +139,7 @@ internal class DemoContentGateway(
     override suspend fun localProgress(videoIds: Collection<String>) = progressStore.load(videoIds)
 
     override suspend fun saveLocalProgress(video: ShortVideo, positionMs: Long, durationMs: Long) {
-        progressStore.save(video, positionMs, durationMs, historySeries(video))
+        progressStore.save(video, positionMs, durationMs, historySeries(video.id))
     }
 
     private fun profile(name: String, id: String, summary: String) =

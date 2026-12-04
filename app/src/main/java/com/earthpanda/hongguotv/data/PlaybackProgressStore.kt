@@ -1,204 +1,226 @@
 package com.earthpanda.hongguotv.data
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import com.earthpanda.hongguotv.model.HistorySeries
-import com.earthpanda.hongguotv.model.PlaybackHistoryEntry
 import com.earthpanda.hongguotv.model.PlaybackProgress
 import com.earthpanda.hongguotv.model.ShortVideo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 
-class PlaybackProgressStore(context: Context) {
-    private val preferences =
-        context.getSharedPreferences("hongguo_tv_playback_progress", Context.MODE_PRIVATE)
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-    private val lock = Any()
-    private var records: MutableMap<String, StoredProgress>? = null
-
-    fun save(video: ShortVideo, positionMs: Long, durationMs: Long, series: HistorySeries? = null) {
+internal class PlaybackProgressStore(private val database: LibraryDatabase) {
+    suspend fun save(video: ShortVideo, positionMs: Long, durationMs: Long, series: HistorySeries?) {
         if (video.id.isBlank()) return
-        synchronized(lock) {
-            val now = System.currentTimeMillis()
-            val all = loadRecords()
-            val previous = all[video.id]
-            val resolvedDuration = durationMs.takeIf { it > 0L }
-                ?: previous?.durationMs
-                ?: return
-            val resolvedPosition = positionMs.coerceIn(0L, resolvedDuration)
-            all[video.id] = StoredProgress(
-                positionMs = resolvedPosition,
-                durationMs = resolvedDuration,
-                updatedAtMs = now,
-                video = StoredVideo.from(video),
-                series = series ?: previous?.series,
-            )
-            persist(all)
+        withContext(Dispatchers.IO) {
+            try {
+                saveProgress(video, positionMs, durationMs, series)
+            } catch (error: SQLiteException) {
+                Log.w(TAG, "Could not save playback progress", error)
+            }
         }
     }
 
-    fun load(videoIds: Collection<String>): Map<String, PlaybackProgress> {
-        if (videoIds.isEmpty()) return emptyMap()
-        synchronized(lock) {
-            val all = loadRecords()
-            return videoIds.distinct().mapNotNull { videoId ->
-                all[videoId]?.let { stored ->
-                    videoId to PlaybackProgress(
-                        positionMs = stored.positionMs,
-                        durationMs = stored.durationMs,
-                        updatedAtMs = stored.updatedAtMs,
+    private fun saveProgress(video: ShortVideo, positionMs: Long, durationMs: Long, series: HistorySeries?) {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val resolvedDuration = durationMs.takeIf { it > 0L } ?: db.rawQuery(
+                "SELECT duration_ms FROM playback_progress WHERE video_id = ?",
+                arrayOf(video.id),
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+            if (resolvedDuration != null) {
+                val values = progressValues(positionMs.coerceIn(0L, resolvedDuration), resolvedDuration, System.currentTimeMillis())
+                if (series != null) {
+                    values.put("series_id", series.summary.id)
+                    values.put("series_summary", json.encodeToString(HistorySeries.serializer(), series))
+                }
+                if (db.update(TABLE, values, "video_id = ?", arrayOf(video.id)) == 0) {
+                    values.put("video_id", video.id)
+                    values.put("series_id", series?.summary?.id ?: video.seriesId)
+                    db.insertOrThrow(TABLE, null, values)
+                    db.execSQL(
+                        """
+                        DELETE FROM playback_progress WHERE rowid IN (
+                            SELECT rowid FROM playback_progress
+                            ORDER BY updated_at_ms DESC, rowid DESC LIMIT -1 OFFSET $MAX_RECORDS
+                        )
+                        """.trimIndent(),
                     )
                 }
-            }.toMap()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
-    internal fun history(): List<PlaybackHistoryEntry> {
-        synchronized(lock) {
-            return loadRecords()
-                .values
-                .asSequence()
-                .mapNotNull { stored ->
-                    stored.video?.toShortVideo()?.let { video ->
-                        PlaybackHistoryEntry(
-                            video = video,
-                            progress = PlaybackProgress(
-                                positionMs = stored.positionMs,
-                                durationMs = stored.durationMs,
-                                updatedAtMs = stored.updatedAtMs,
-                            ),
-                            series = stored.series,
-                        )
+    suspend fun load(videoIds: Collection<String>): Map<String, PlaybackProgress> {
+        if (videoIds.isEmpty()) return emptyMap()
+        return withContext(Dispatchers.IO) {
+            val db = database.readableDatabase
+            buildMap {
+                for (ids in videoIds.distinct().chunked(MAX_RECORDS)) {
+                    val placeholders = ids.joinToString(",") { "?" }
+                    db.rawQuery(
+                        "SELECT video_id, position_ms, duration_ms, updated_at_ms FROM playback_progress WHERE video_id IN ($placeholders)",
+                        ids.toTypedArray(),
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) put(cursor.getString(0), cursor.progressAt(1))
                     }
                 }
-                .sortedByDescending { it.progress.updatedAtMs }
-                .toList()
-        }
-    }
-
-    internal fun removeHistory(seriesId: String, legacySeriesId: (ShortVideo) -> String?) {
-        synchronized(lock) {
-            val all = loadRecords()
-            val changed = all.values.removeAll { record ->
-                val storedSeriesId = record.series?.summary?.id ?: record.video?.seriesId
-                val resolvedId = storedSeriesId ?: record.video?.toShortVideo()?.let(legacySeriesId)
-                resolvedId == seriesId
             }
-            if (changed) persist(all)
         }
     }
 
-    private fun persist(all: MutableMap<String, StoredProgress>) {
-        if (all.size > MAX_RECORDS) {
-            all.entries
-                .sortedBy { it.value.updatedAtMs }
-                .take(all.size - MAX_RECORDS)
-                .map(Map.Entry<String, StoredProgress>::key)
-                .forEach(all::remove)
-        }
-        preferences.edit()
-            .putString(
-                KEY_PROGRESS,
-                json.encodeToString(
-                    StoredProgressMap.serializer(),
-                    StoredProgressMap(all),
-                ),
-            )
-            .apply()
-    }
-
-    private fun loadRecords(): MutableMap<String, StoredProgress> {
-        records?.let { return it }
-        val stored = runCatching {
-            preferences.getString(KEY_PROGRESS, null)
-                ?.let {
-                    json.decodeFromString(StoredProgressMap.serializer(), it).values
+    suspend fun history(legacySeries: (String) -> HistorySeries?): List<ContinueWatchingEntry> = withContext(Dispatchers.IO) {
+        database.readableDatabase.rawQuery(
+            """
+            SELECT series_summary, legacy_episode_id, position_ms, duration_ms, updated_at_ms
+            FROM playback_progress AS progress
+            WHERE (series_summary IS NULL AND legacy_episode_id IS NOT NULL)
+               OR (series_summary IS NOT NULL AND rowid = (
+                   SELECT rowid FROM playback_progress
+                   WHERE series_id = progress.series_id AND series_summary IS NOT NULL
+                   ORDER BY updated_at_ms DESC, rowid DESC LIMIT 1
+               ))
+            ORDER BY updated_at_ms DESC, rowid DESC
+            """.trimIndent(),
+            null,
+        ).use { cursor ->
+            buildList {
+                val seen = mutableSetOf<String>()
+                while (cursor.moveToNext()) {
+                    val series = if (cursor.isNull(0)) cursor.getString(1)?.let(legacySeries)
+                        else json.decodeFromString(HistorySeries.serializer(), cursor.getString(0))
+                    if (series != null && seen.add(series.summary.id)) {
+                        add(ContinueWatchingEntry(series.summary, series.episodeNumber, cursor.progressAt(2)))
+                    }
                 }
-        }.getOrNull().orEmpty()
-        return stored.toMutableMap().also { records = it }
+            }
+        }
     }
+
+    suspend fun removeHistory(seriesId: String, legacySeries: (String) -> HistorySeries?) = withContext(Dispatchers.IO) {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE, "series_id = ?", arrayOf(seriesId))
+            val legacyIds = db.rawQuery(
+                "SELECT video_id, legacy_episode_id FROM playback_progress WHERE series_id IS NULL AND legacy_episode_id IS NOT NULL",
+                null,
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        if (legacySeries(cursor.getString(1))?.summary?.id == seriesId) add(cursor.getString(0))
+                    }
+                }
+            }
+            legacyIds.forEach { db.delete(TABLE, "video_id = ?", arrayOf(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun Cursor.progressAt(offset: Int) = PlaybackProgress(getLong(offset), getLong(offset + 1), getLong(offset + 2))
 
     @Serializable
-    private data class StoredProgress(
+    private data class LegacyProgress(
         val positionMs: Long,
         val durationMs: Long,
         val updatedAtMs: Long,
-        val video: StoredVideo? = null,
+        val video: LegacyVideo? = null,
         val series: HistorySeries? = null,
     )
 
     @Serializable
-    private data class StoredVideo(
+    private data class LegacyVideo(
         val id: String,
-        val description: String = "",
-        val authorName: String = "",
-        val authorSecUid: String = "",
-        val authorAvatarUrl: String? = null,
         val playUrls: List<String> = emptyList(),
-        val coverUrl: String? = null,
-        val videoWidth: Int = 0,
-        val videoHeight: Int = 0,
-        val durationMs: Long = 0,
-        val likeCount: Long = 0,
-        val commentCount: Long = 0,
-        val authorUid: String = "",
-        val authorFollowStatus: Int = 0,
-        val remoteProgressMs: Long = 0,
         val seriesId: String? = null,
     ) {
-        fun toShortVideo(): ShortVideo? {
-            if (id.isBlank() || (seriesId == null && playUrls.isEmpty())) return null
-            return ShortVideo(
-                id = id,
-                description = description,
-                authorName = authorName,
-                authorSecUid = authorSecUid,
-                authorAvatarUrl = authorAvatarUrl,
-                playUrls = playUrls,
-                coverUrl = coverUrl,
-                videoWidth = videoWidth,
-                videoHeight = videoHeight,
-                durationMs = durationMs,
-                likeCount = likeCount,
-                commentCount = commentCount,
-                authorUid = authorUid,
-                authorFollowStatus = authorFollowStatus,
-                remoteProgressMs = remoteProgressMs,
-                seriesId = seriesId,
-            )
-        }
-
-        companion object {
-            fun from(video: ShortVideo): StoredVideo = StoredVideo(
-                id = video.id,
-                description = video.description,
-                authorName = video.authorName,
-                authorSecUid = video.authorSecUid,
-                authorAvatarUrl = video.authorAvatarUrl,
-                playUrls = video.playUrls,
-                coverUrl = video.coverUrl,
-                videoWidth = video.videoWidth,
-                videoHeight = video.videoHeight,
-                durationMs = video.durationMs,
-                likeCount = video.likeCount,
-                commentCount = video.commentCount,
-                authorUid = video.authorUid,
-                authorFollowStatus = video.authorFollowStatus,
-                remoteProgressMs = video.remoteProgressMs,
-                seriesId = video.seriesId,
-            )
-        }
+        fun historyId() = id.takeIf { it.isNotBlank() && (seriesId != null || playUrls.isNotEmpty()) }
     }
 
-    @Serializable
-    private data class StoredProgressMap(
-        val values: Map<String, StoredProgress> = emptyMap(),
-    )
+    companion object {
+        private const val TAG = "PlaybackProgressStore"
+        private const val TABLE = "playback_progress"
+        private const val MAX_RECORDS = 400
+        private const val LEGACY_PREFERENCES = "hongguo_tv_playback_progress"
+        private val json = Json { ignoreUnknownKeys = true }
 
-    private companion object {
-        const val KEY_PROGRESS = "progress"
-        const val MAX_RECORDS = 400
+        // SQLiteOpenHelper runs schema changes and the import inside a single transaction.
+        fun createTable(db: SQLiteDatabase, context: Context) {
+            db.execSQL(
+                """
+                CREATE TABLE playback_progress (
+                    video_id TEXT PRIMARY KEY NOT NULL,
+                    series_id TEXT,
+                    position_ms INTEGER NOT NULL,
+                    duration_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL,
+                    series_summary TEXT,
+                    legacy_episode_id TEXT
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX playback_progress_series ON playback_progress (series_id, updated_at_ms DESC)")
+            db.execSQL("CREATE INDEX playback_progress_recent ON playback_progress (updated_at_ms DESC)")
+
+            val prefs = context.getSharedPreferences(LEGACY_PREFERENCES, Context.MODE_PRIVATE)
+            val stored = prefs.getString("progress", null) ?: return
+            val records = try {
+                (json.parseToJsonElement(stored) as? JsonObject)?.get("values") as? JsonObject
+            } catch (_: SerializationException) {
+                null
+            }
+            if (records == null) {
+                Log.w(TAG, "Could not read legacy playback progress")
+                return
+            }
+            for ((videoId, element) in records) {
+                if (videoId.isBlank()) continue
+                val progress = try {
+                    json.decodeFromJsonElement<LegacyProgress>(element)
+                } catch (_: SerializationException) {
+                    Log.w(TAG, "Skipped invalid legacy playback progress entry")
+                    continue
+                }
+                val historyId = progress.video?.historyId()
+                val values = progressValues(progress.positionMs, progress.durationMs, progress.updatedAtMs).apply {
+                    put("video_id", videoId)
+                    put("series_id", progress.series?.summary?.id ?: progress.video?.seriesId)
+                    if (historyId != null) {
+                        val series = progress.series
+                        if (series == null) put("legacy_episode_id", historyId)
+                        else put("series_summary", json.encodeToString(HistorySeries.serializer(), series))
+                    }
+                }
+                db.insertOrThrow(TABLE, null, values)
+            }
+        }
+
+        fun deleteLegacyProgress(context: Context) {
+            if (context.deleteSharedPreferences(LEGACY_PREFERENCES)) {
+                Log.d(TAG, "Legacy playback progress preferences cleared")
+            } else {
+                Log.w(TAG, "Could not delete legacy playback progress preferences")
+            }
+        }
+
+        private fun progressValues(positionMs: Long, durationMs: Long, updatedAtMs: Long) = ContentValues().apply {
+            put("position_ms", positionMs)
+            put("duration_ms", durationMs)
+            put("updated_at_ms", updatedAtMs)
+        }
     }
 }

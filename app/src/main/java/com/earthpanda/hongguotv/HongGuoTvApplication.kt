@@ -8,6 +8,7 @@ import com.earthpanda.hongguotv.data.HongGuoAppEpisodeSource
 import com.earthpanda.hongguotv.data.HongGuoContentGateway
 import com.earthpanda.hongguotv.data.HongGuoHomeCatalog
 import com.earthpanda.hongguotv.data.LocalLibrary
+import com.earthpanda.hongguotv.data.LibraryDatabase
 import com.earthpanda.hongguotv.data.PlaybackProgressStore
 import com.earthpanda.hongguotv.data.SeriesEpisodeService
 import com.earthpanda.hongguotv.data.SeriesPlaybackRepository
@@ -24,7 +25,8 @@ class HongGuoTvApplication : Application() {
 }
 
 internal class AppContainer(application: Application) {
-    private val progress = PlaybackProgressStore(application)
+    private val database = LibraryDatabase(application)
+    private val progress = PlaybackProgressStore(database)
     private val demo = DemoContentGateway(progress)
     private val appApi = HongGuoAppApi(application)
     private val catalog = HongGuoHomeCatalog()
@@ -49,5 +51,5 @@ internal class AppContainer(application: Application) {
         catalog, demo, progress, currentService, appApi, resolver,
     )
     val seriesPlayback = SeriesPlaybackRepository(content)
-    val library = LocalLibrary(application, progress, demo::historySeries)
+    val library = LocalLibrary(database, progress, demo::historySeries)
 }

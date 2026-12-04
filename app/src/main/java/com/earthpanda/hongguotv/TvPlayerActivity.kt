@@ -207,6 +207,7 @@ internal class TvPlayer(
     private var previewSeekTarget: Long? = null
     private var queuedSeekTarget: Long? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val hidePlaybackNotice = Runnable { binding.noVideoStream.isVisible = false }
     private var queuedEpisodeIndex: Int? = null
     private var lastEpisodeKeyAt = -1_000L
     private val playQueuedEpisode = Runnable {
@@ -467,6 +468,9 @@ internal class TvPlayer(
         val nextCandidate = episodePrefetcher.take(item.id)
         val wasWarmed = nextCandidate?.warmed == true
         saveProgress()
+        val previousItem = activeItem
+        val seriesId = item.series?.id ?: item.video?.seriesId
+        val sameSeries = seriesId != null && seriesId == (previousItem?.series?.id ?: previousItem?.video?.seriesId)
         if (panel == "comments" && activeItem?.id != item.id) closePanel()
         activeItem = item
         favoriteButton.bind(playbackData.seriesDetail?.summary ?: item.series)
@@ -506,9 +510,12 @@ internal class TvPlayer(
         handler.removeCallbacks(commitQueuedSeek)
         queuedSeekTarget = null
         pendingSeekTarget = null
-        binding.videoCover.isVisible = preparedPlayer == null
-        binding.noVideoStream.isVisible = false
-        displayCover(item.cover)
+        binding.videoCover.isVisible = !sameSeries && preparedPlayer == null
+        if (!sameSeries) {
+            handler.removeCallbacks(hidePlaybackNotice)
+            hidePlaybackNotice.run()
+            displayCover(item.cover)
+        }
         binding.title.text = item.title.ifBlank { "视频" }
         val socialAvailable = item.video?.let(playbackData::supportsEpisodeSocial) == true
         binding.eyebrow.text = when {
@@ -552,9 +559,9 @@ internal class TvPlayer(
                     playbackData.resolveLive(it).streamUrl
                 } ?: sources.urls.takeIf { it.isNotEmpty() }?.let { it[retries % it.size] } ?: item.url
                 if (!useStandby && !pipeline.awaitActiveOutput()) {
-                    binding.status.text = "视频输出暂不可用，请稍后重试"
-                    setControls(true)
-                    return@launch
+                    unavailableMessage = "视频输出暂不可用，请稍后重试"
+                    skipUnavailable = false
+                    break
                 }
                 val demoResource = when (mediaUrl) {
                     DEMO_MEDIA_URI -> R.raw.demo_clip
@@ -666,7 +673,7 @@ internal class TvPlayer(
                         android.util.Log.i("LanternPlayback", "playing elapsedMs=${SystemClock.elapsedRealtime() - startedAt} warmed=$wasWarmed standby=$useStandby")
                         onEpisodePlaying(item.id)
                         searchingForPicture = false
-                        binding.noVideoStream.isVisible = false
+                        if (!sameSeries) hidePlaybackNotice.run()
                         if (!item.live) mediaRoutes.recordStart(mediaUrl, SystemClock.elapsedRealtime() - attemptStartedAt)
                         if (item.video?.seriesId != null) {
                             episodePrefetcher.rememberPlayedSource(item.id, sources, mediaUrl)
@@ -729,7 +736,7 @@ internal class TvPlayer(
                     binding.status.text = when (value.phase) {
                         PlaybackPhase.PLAYING -> if (!hasPicture) "正在加载画面" else if (remoteSeek != null) "松开确认跳转" else if (pendingSeekTarget != null || queuedSeekTarget != null) "正在跳转" else "正在播放"
                         PlaybackPhase.PAUSED -> if (remoteSeek != null) "松开确认跳转" else if (pendingSeekTarget != null || queuedSeekTarget != null) "正在跳转" else "已暂停"
-                        PlaybackPhase.FAILED -> "播放失败：${value.failure?.code ?: "未知错误"}，按确认重试"
+                        PlaybackPhase.FAILED -> if (sameSeries) "" else "播放失败：${value.failure?.code ?: "未知错误"}，按确认重试"
                         PlaybackPhase.ENDED -> if (inSeries && itemIndex == items.lastIndex) getString(R.string.series_end) else "播放结束"
                         else -> ""
                     }
@@ -743,7 +750,10 @@ internal class TvPlayer(
                 if (code == PlaybackErrorCode.PIPELINE_FAILED) skipUnavailable = false
                 if (missingVideo) {
                     searchingForPicture = true
-                    binding.noVideoStream.isVisible = true
+                    if (!sameSeries) {
+                        binding.noVideoStream.setText(R.string.player_no_video_stream)
+                        binding.noVideoStream.isVisible = true
+                    }
                     setControls(false)
                     created.pause()
                 }
@@ -771,8 +781,8 @@ internal class TvPlayer(
                     episodePrefetcher.cancel()
                     val release = retirePlayer(created)
                     if (withTimeoutOrNull(4_000) { release.join(); true } != true) {
-                        binding.status.text = "播放器仍在释放，请稍后重试"
-                        setControls(true)
+                        unavailableMessage = "播放器仍在释放，请稍后重试"
+                        skipUnavailable = false
                         break
                     }
                     proxy?.close()
@@ -790,8 +800,8 @@ internal class TvPlayer(
                     episodePrefetcher.cancel()
                     val release = retirePlayer(created)
                     if (withTimeoutOrNull(4_000) { release.join(); true } != true) {
-                        binding.status.text = "播放器仍在释放，请稍后重试"
-                        if (!searchingForPicture) setControls(true)
+                        unavailableMessage = "播放器仍在释放，请稍后重试"
+                        skipUnavailable = false
                         break
                     }
                     proxy?.close(); proxy = null
@@ -800,7 +810,7 @@ internal class TvPlayer(
                     speedApplied = false
                     restoreMs = lastPosition
                     restored = false
-                    binding.videoCover.visibility = View.VISIBLE
+                    binding.videoCover.isVisible = !sameSeries
                     binding.status.text = "正在重新加载"
                     setControls(false)
                     continue
@@ -842,8 +852,8 @@ internal class TvPlayer(
                 proxy?.close(); proxy = null
                 val release = retirePlayer(created)
                 if (withTimeoutOrNull(4_000) { release.join(); true } != true) {
-                    binding.status.text = "播放器仍在释放，请稍后重试"
-                    if (!searchingForPicture) setControls(true)
+                    unavailableMessage = "播放器仍在释放，请稍后重试"
+                    skipUnavailable = false
                     break
                 }
                 restoreMs = lastPosition
@@ -852,7 +862,7 @@ internal class TvPlayer(
                     binding.status.text = "正在切换播放地址"
                 } else {
                     binding.status.text = "连接中断，正在切换播放地址"
-                    setControls(true)
+                    if (!sameSeries) setControls(true)
                     if (item.live || attemptPlayed || retries >= sources.urls.size) delay(retries * 1000L)
                 }
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
@@ -871,16 +881,24 @@ internal class TvPlayer(
             unavailableMessage?.let { message ->
                 yield()
                 if (generation == playbackGeneration && queuedEpisodeIndex == null) {
-                    handleUnavailable(message, skipUnavailable)
+                    handleUnavailable(message, skipUnavailable, sameSeries)
                 }
             }
         }
     }
 
-    private fun handleUnavailable(message: String, skipUnavailable: Boolean) {
+    private fun handleUnavailable(message: String, skipUnavailable: Boolean, sameSeries: Boolean) {
         snapshot = snapshot.copy(phase = PlaybackPhase.FAILED)
         updateKeepScreenOn()
         if (playbackForeground) {
+            if (sameSeries) {
+                binding.status.text = ""
+                setControls(false)
+                binding.noVideoStream.setText(R.string.player_episode_load_failed)
+                binding.noVideoStream.isVisible = true
+                handler.removeCallbacks(hidePlaybackNotice)
+                handler.postDelayed(hidePlaybackNotice, 3_000L)
+            }
             if (browsing && onBrowse != null) {
                 onBrowse.invoke(1, true)
                 return
@@ -890,8 +908,10 @@ internal class TvPlayer(
                 return
             }
         }
-        binding.status.text = message
-        if (playbackForeground) setControls(true)
+        if (!sameSeries) {
+            binding.status.text = message
+            if (playbackForeground) setControls(true)
+        }
     }
 
     private suspend fun prepareStandby(item: CardItem, candidate: PlaybackWarmup) {
@@ -1487,6 +1507,8 @@ internal class TvPlayer(
     fun stop() {
         playbackForeground = false
         clearQueuedEpisodeChange()
+        handler.removeCallbacks(hidePlaybackNotice)
+        hidePlaybackNotice.run()
         episodePrefetcher.stop()
         updateKeepScreenOn()
         saveProgress()
