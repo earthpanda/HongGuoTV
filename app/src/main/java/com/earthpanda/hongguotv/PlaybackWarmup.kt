@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val SHORT_VIDEO_BUFFER_TARGET_MS = 1_500
-internal const val RECENT_PLAYBACK_SOURCE_MS = 15_000L
+internal const val RECENT_PLAYBACK_SOURCE_MS = 120_000L
 
 /** Owns the next item's route and, when supported, a prepared playback session. */
 internal class PlaybackWarmup(

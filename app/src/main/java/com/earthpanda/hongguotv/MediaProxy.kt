@@ -10,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -31,6 +32,7 @@ private fun closeMediaResponse(response: okhttp3.Response) {
 private const val PREFETCH_PREFIX_BYTES = 2 * 1024 * 1024
 private const val ENCRYPTED_PROBE_BYTES = 256 * 1024
 private const val ENCRYPTED_CHUNK_BYTES = 1024 * 1024L
+private const val ENCRYPTED_WRITE_BYTES = 64 * 1024
 
 internal fun mediaRequest(url: HttpUrl, method: String = "GET",
     range: String? = null, ifRange: String? = null): Request {
@@ -59,7 +61,13 @@ internal class MediaProxy(private val upstream: String,
     private val routeIds = ConcurrentHashMap<String, String>()
     private val rootRoute = Route(upstream)
     private val client = mediaHttpClient
-    private class Crypto(val total: Long, val prepared: MediaCryptoPort.Prepared, val contentType: String, val validator: Pair<String, String>?)
+    private class Crypto(
+        val total: Long,
+        val prepared: MediaCryptoPort.Prepared,
+        val contentType: String,
+        val validator: Pair<String, String>?,
+        val prefix: ByteArray,
+    )
     private val cryptoLock = Any()
     @Volatile private var crypto: Crypto? = null
     @Volatile private var cryptoUnavailable = false
@@ -293,8 +301,8 @@ internal class MediaProxy(private val upstream: String,
     }
 
     /** 读取前 256 KiB，探测总长度与 Content-Type。 */
-    private fun probeCrypto(): Probe {
-        val response = fetch(rootRoute, "GET", "bytes=0-${ENCRYPTED_PROBE_BYTES - 1}", null)
+    private fun probeCrypto(registerCall: ((Call) -> Unit)?): Probe {
+        val response = fetch(rootRoute, "GET", "bytes=0-${ENCRYPTED_PROBE_BYTES - 1}", null, registerCall)
         return response.use {
             if (it.code !in setOf(200, 206)) throw IOException("upstream HTTP ${it.code}")
             val contentType = it.header("Content-Type")?.substringBefore(';')?.trim()
@@ -311,20 +319,23 @@ internal class MediaProxy(private val upstream: String,
             val stream = it.body?.byteStream() ?: throw IOException("empty body")
             val validator = it.header("ETag")?.takeUnless { e -> e.startsWith("W/", ignoreCase = true) }?.let { e -> "ETag" to e }
                 ?: it.header("Last-Modified")?.let { m -> "Last-Modified" to m }
-            Probe(total, readUpTo(stream, minOf(total, ENCRYPTED_PROBE_BYTES.toLong()).toInt()), contentType, validator)
+            val first = readUpTo(stream, minOf(total, ENCRYPTED_PROBE_BYTES.toLong()).toInt())
+            if (first.size < 16) throw IOException("upstream body truncated")
+            Probe(total, first, contentType, validator)
         }
     }
 
-    private fun prepareCrypto(key: ByteArray): Crypto {
-        val probe = probeCrypto()
+    private fun prepareCrypto(key: ByteArray, registerCall: ((Call) -> Unit)? = null): Crypto {
+        val probe = probeCrypto(registerCall)
         val end = MediaCryptoPort.headerEnd(probe.first, probe.total)
         val header = if (end > probe.first.size)
-            probe.first + fetchRange(rootRoute, probe.first.size.toLong(), end - 1L)
+            probe.first + fetchRange(rootRoute, probe.first.size.toLong(), end - 1L, registerCall)
         else probe.first.copyOf(end)
         val prepared = MediaCryptoPort.prepare(header, key)
         if (prepared.samples.any { it.end > probe.total }) throw IOException("sample beyond media size")
         android.util.Log.i("LanternMediaProxy", "encrypted prepared samples=${prepared.samples.size} total=${probe.total}")
-        return Crypto(probe.total, prepared, probe.contentType, probe.validator)
+        val prefix = MediaCryptoPort.decrypt(probe.first, 0L, key, prepared)
+        return Crypto(probe.total, prepared, probe.contentType, probe.validator, prefix)
     }
 
     /** 把一段明文范围映射回上游密文范围，逐块解密后写给播放器。 */
@@ -372,46 +383,80 @@ internal class MediaProxy(private val upstream: String,
         output.flush()
         if (head) return
         var position = start
+        val prefixEnd = minOf(end + 1, state.prefix.size.toLong())
+        if (position < prefixEnd) {
+            output.write(state.prefix, position.toInt(), (prefixEnd - position).toInt())
+            output.flush()
+            position = prefixEnd
+        }
         while (position <= end && !closed) {
             val chunkEnd = minOf(end, position + ENCRYPTED_CHUNK_BYTES - 1)
-            val plain = MediaCryptoPort.decrypt(fetchRange(route, position, chunkEnd), position, key, state.prepared)
-            output.write(plain)
-            position = chunkEnd + 1
+            withMediaRange(route, position, chunkEnd) { input ->
+                while (position <= chunkEnd && !closed) {
+                    val size = minOf(chunkEnd - position + 1, ENCRYPTED_WRITE_BYTES.toLong()).toInt()
+                    val plain = MediaCryptoPort.decrypt(readMediaBytes(input, size), position, key, state.prepared)
+                    output.write(plain)
+                    output.flush()
+                    position += size
+                }
+            }
         }
         output.flush()
         android.util.Log.i("LanternMediaProxy", "encrypted range start=$start end=$end")
     }
 
     /** 取一个绝对区间，返回恰好 end-start+1 字节。 */
-    private fun fetchRange(route: Route, start: Long, end: Long): ByteArray {
+    private fun fetchRange(route: Route, start: Long, end: Long, registerCall: ((Call) -> Unit)?): ByteArray =
+        withMediaRange(route, start, end, registerCall) { input ->
+            readMediaBytes(input, (end - start + 1).toInt())
+        }
+
+    private fun <T> withMediaRange(
+        route: Route,
+        start: Long,
+        end: Long,
+        registerCall: ((Call) -> Unit)? = null,
+        read: (InputStream) -> T,
+    ): T {
         require(end >= start && end - start < 8L * 1024 * 1024)
-        val response = fetch(route, "GET", "bytes=$start-$end", null)
-        response.use {
-            if (it.code !in setOf(200, 206)) throw IOException("upstream HTTP ${it.code}")
-            val input = it.body?.byteStream() ?: throw IOException("empty body")
-            if (it.code == 206) {
-                val begin = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
-                    .matchEntire(it.header("Content-Range").orEmpty())
-                    ?.groupValues?.get(1)?.toLongOrNull()
-                    ?: throw IOException("missing content range")
-                if (begin != start) throw IOException("range mismatch")
-            } else {
-                // 上游忽略了 Range：跳过前面 start 字节。
-                skipFully(input, start)
+        lateinit var activeCall: Call
+        val upstream = fetch(route, "GET", "bytes=$start-$end", null) { call ->
+            activeCall = call
+            registerCall?.invoke(call)
+        }
+        return upstream.use { response ->
+            calls.add(activeCall)
+            try {
+                if (closed) {
+                    activeCall.cancel()
+                    throw IOException("media proxy closed")
+                }
+                if (response.code !in setOf(200, 206)) throw IOException("upstream HTTP ${response.code}")
+                val input = response.body?.byteStream() ?: throw IOException("empty body")
+                if (response.code == 206) {
+                    val begin = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
+                        .matchEntire(response.header("Content-Range").orEmpty())
+                        ?.groupValues?.get(1)?.toLongOrNull()
+                        ?: throw IOException("missing content range")
+                    if (begin != start) throw IOException("range mismatch")
+                } else {
+                    // 上游忽略了 Range：跳过前面 start 字节。
+                    skipFully(input, start)
+                }
+                read(input)
+            } finally {
+                calls.remove(activeCall)
             }
-            val want = (end - start + 1).toInt()
-            val bytes = ByteArray(want)
-            var read = 0
-            while (read < want) {
-                val count = input.read(bytes, read, want - read)
-                if (count < 0) throw IOException("short upstream body")
-                read += count
-            }
-            return bytes
         }
     }
 
-    private fun skipFully(input: java.io.InputStream, count: Long) {
+    private fun readMediaBytes(input: InputStream, count: Int): ByteArray {
+        val bytes = readUpTo(input, count)
+        if (bytes.size != count) throw IOException("short upstream body")
+        return bytes
+    }
+
+    private fun skipFully(input: InputStream, count: Long) {
         var remaining = count
         val scratch = ByteArray(32 * 1024)
         while (remaining > 0) {
@@ -421,7 +466,7 @@ internal class MediaProxy(private val upstream: String,
         }
     }
 
-    private fun readUpTo(input: java.io.InputStream, count: Int): ByteArray {
+    private fun readUpTo(input: InputStream, count: Int): ByteArray {
         val bytes = ByteArray(count)
         var read = 0
         while (read < count) {
@@ -429,7 +474,6 @@ internal class MediaProxy(private val upstream: String,
             if (n < 0) break
             read += n
         }
-        if (read < 16) throw IOException("upstream body truncated")
         return if (read == count) bytes else bytes.copyOf(read)
     }
 
@@ -455,20 +499,33 @@ internal class MediaProxy(private val upstream: String,
 
     fun promotePrefixPreparation() = synchronized(prefetchLock) { prefetchPromoted = true }
 
-    /** Retains a bounded prefix and the same upstream response for the next playback. */
-    fun preparePrefix(): Boolean {
-        // 加密片源按范围解密输出，顺序前缀无法直接复用。
-        if (contentKey != null) {
-            prefetchDone.countDown()
-            return false
+    private fun registerPrefetchCall(call: Call) {
+        synchronized(prefetchLock) {
+            if (prefetchCancelled || closed) call.cancel() else prefetchCall = call
         }
+    }
+
+    private fun prepareEncryptedPrefix(key: ByteArray): Boolean {
+        return try {
+            // A foreground request can prepare its own index while prefetch is in flight.
+            val prepared = prepareCrypto(key, ::registerPrefetchCall)
+            synchronized(cryptoLock) {
+                if (closed || cryptoUnavailable) return false
+                if (crypto == null) crypto = prepared
+            }
+            android.util.Log.i("LanternMediaProxy", "encrypted prefetch ready bytes=${prepared.prefix.size}")
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Prepares the initial bytes for the next playback. */
+    fun preparePrefix(): Boolean {
         var response: okhttp3.Response? = null
         try {
-            val upstreamResponse = fetch(rootRoute, "GET", null, null) { call ->
-                synchronized(prefetchLock) {
-                    if (prefetchCancelled || closed) call.cancel() else prefetchCall = call
-                }
-            }
+            if (contentKey != null) return prepareEncryptedPrefix(contentKey)
+            val upstreamResponse = fetch(rootRoute, "GET", null, null, ::registerPrefetchCall)
             response = upstreamResponse
             val body = upstreamResponse.body ?: return false
             val length = body.contentLength()
@@ -560,7 +617,7 @@ internal class MediaProxy(private val upstream: String,
         workers.shutdownNow()
     }
 
-    private fun readLine(input: java.io.InputStream): String? {
+    private fun readLine(input: InputStream): String? {
         val bytes = java.io.ByteArrayOutputStream()
         while (bytes.size() <= 8192) {
             val b = input.read()
