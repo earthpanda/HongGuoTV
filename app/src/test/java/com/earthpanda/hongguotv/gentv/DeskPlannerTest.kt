@@ -28,8 +28,7 @@ class DeskPlannerTest {
         assertEquals(11.5f / 80f, lead.progress!!, 1e-4f)
         assertTrue(layout.personal)
         assertEquals("今晚追什么", layout.title)
-        // GenTV's image queue drops overflow while a neighbouring tile decodes: six covers, no backdrop.
-        assertNull(layout.backdrop)
+        // GenTV's image queue drops overflow while a neighbouring tile decodes: six covers at most.
         assertTrue(layout.tiles.count { it.art != null } <= DeskPlanner.GRID_IMAGES)
         // Second history entry becomes the 接着看 list.
         assertEquals(listOf("接着看"), layout.tiles.filter { it.actionId == "resume:8" }.map { it.group })
@@ -44,18 +43,24 @@ class DeskPlannerTest {
         assertEquals(9, layout.tiles.size)
         assertEquals(listOf("真人剧热播", "真人剧热播", "真人剧热播", "热播榜", "热播榜", "热播榜"), layout.tiles.drop(3).map { it.group })
         assertEquals(DeskPlanner.GRID_IMAGES, layout.tiles.count { it.art != null })
-        // The feature card comes from a board the lists do not use.
+        // The feature card is another board's own NO.1.
         assertEquals("漫剧热播 NO.1", (layout.tiles[2].art as DeskArt.Feature).label)
         assertEquals(layout.tiles.size, layout.tiles.map { it.id }.toSet().size)
-        assertEquals(layout.tiles.size, layout.tiles.map { it.actionId }.toSet().size)
+        // Only the chart may repeat the lead (hot NO.1); cards and covered lists never repeat.
+        val nonChart = layout.tiles.filter { it.group != "热播榜" }
+        assertEquals(nonChart.size, nonChart.map { it.actionId }.toSet().size)
+        // The shuffle fan never repeats a cover shown elsewhere on the desk.
+        val fan = (layout.tiles[1].art as DeskArt.Shuffle).covers
+        val elsewhere = layout.tiles.map { it.actionId.substringAfter(':') }.map { "https://img/$it.jpg" }
+        assertTrue(fan.none { it in elsewhere })
         assertEquals(false, layout.personal)
     }
 
-    @Test fun hotChartIsTextWithItsBoardRank() {
+    @Test fun everyListStartsAtNumberOne() {
         val layout = DeskPlanner.grid(noHistory, hour = 9)!!
         val chart = layout.tiles.filter { it.group == "热播榜" }
         assertTrue(chart.all { it.art == null })
-        assertEquals(listOf("NO.2 · 899万热度", "NO.3 · 898万热度", "NO.4 · 897万热度"), chart.map { it.subtitle })
+        assertEquals(listOf("NO.1 · 900万热度", "NO.2 · 899万热度", "NO.3 · 898万热度"), chart.map { it.subtitle })
         val genreRanks = layout.tiles.filter { it.id.startsWith("genre-") }.map { (it.art as DeskArt.Ranked).rank }
         assertEquals(listOf(1, 2, 3), genreRanks)
     }
@@ -70,7 +75,7 @@ class DeskPlannerTest {
         assertEquals("media_row", layout.template)
         assertEquals(DeskPlanner.ROW_LIMIT, layout.tiles.size)
         assertEquals("resume:7", layout.tiles[0].actionId)
-        assertEquals(DeskArt.Backdrop("https://img/7.jpg"), layout.backdrop)
+        assertEquals(listOf(1, 2, 3, 4), layout.tiles.mapNotNull { (it.art as? DeskArt.Poster)?.rank })
     }
 
     @Test fun actionIdsRoundTrip() {
@@ -93,15 +98,16 @@ class DeskPlannerTest {
         assertEquals("夜深了，再看一集", DeskPlanner.greeting(1))
     }
 
-    @Test fun genreListAvoidsBoardsThatRepeatTheHotList() {
-        // The comic board's top three are also hot 2–4, so its own list would start at rank 4.
+    @Test fun genreListAvoidsBoardsThatRepeatTheHotChart() {
+        // The real board's top three are also the hot chart's, so another board takes the list.
         val hot = board(100)
-        val comic = hot.take(4).mapIndexed { i, s -> s.copy(rank = i + 1) } + board(300).drop(4)
-        val real = board(200).map { it.copy(rank = (it.rank ?: 0) + 5) }
-        val layout = DeskPlanner.grid(noHistory.copy(hot = hot, comic = comic, real = real, ai = board(400)), 20)!!
+        val real = hot.take(3) + board(200).drop(3)
+        val layout = DeskPlanner.grid(noHistory.copy(hot = hot, real = real), 20)!!
         val genre = layout.tiles.filter { it.id.startsWith("genre-") }
-        assertEquals(setOf("AI剧热播"), genre.map { it.group }.toSet())
+        assertEquals(setOf("漫剧热播"), genre.map { it.group }.toSet())
         assertEquals(listOf(1, 2, 3), genre.map { (it.art as DeskArt.Ranked).rank })
+        // Real's NO.1 is on the chart already, so the feature card is AI's NO.1.
+        assertEquals("AI剧热播 NO.1", (layout.tiles[2].art as DeskArt.Feature).label)
     }
 
     @Test fun listTitlesKeepTheNameAndSeason() {

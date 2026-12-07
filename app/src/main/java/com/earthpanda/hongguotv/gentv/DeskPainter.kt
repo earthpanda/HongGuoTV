@@ -163,21 +163,6 @@ internal object DeskPainter {
         }
     }
 
-    /**
-     * 480 × 270; the host scales it to the screen. It is a blur anyway, and GenTV gives backgrounds two seconds
-     * on a shared two-thread decoder, so small keeps it on time. Dark enough that the dock stays readable.
-     */
-    fun backdrop(poster: Bitmap): Bitmap = canvas(480, 270) { c, w, h ->
-        c.drawBitmap(blurred(poster, w.toInt(), h.toInt(), tiny = 14), 0f, 0f, null)
-        c.drawRect(0f, 0f, w, h, fill(alpha(INK_DEEP, 0.66f)))
-        glow(c, w * 0.3f, h * 0.42f, w * 0.55f, 0.22f)
-        c.drawRect(0f, h * 0.5f, w, h, vertical(h * 0.5f, h, intArrayOf(0, alpha(INK_DEEP, 0.72f))))
-        val vignette = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(w / 2, h / 2, w * 0.72f, intArrayOf(0, 0, alpha(INK_DEEP, 0.7f)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        }
-        c.drawRect(0f, 0f, w, h, vignette)
-    }
-
     /** 320 × 320 white glyph on transparent; the host tints it. */
     fun glyph(kind: GlyphKind): Bitmap = canvas(320, 320, transparent = true) { c, _, _ ->
         val line = stroke(Color.WHITE, 22f).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -251,7 +236,7 @@ internal object DeskPainter {
         c.drawRoundRect(dst, radius, radius, paint)
     }
 
-    /** Down-then-up sampling: cheap, smooth enough for a backdrop, and free of RenderScript. */
+    /** Down-then-up sampling: cheap, smooth enough for a blurred card, and free of RenderScript. */
     private fun blurred(image: Bitmap, width: Int, height: Int, tiny: Int = 18): Bitmap {
         val scale = max(width.toFloat() / image.width, height.toFloat() / image.height)
         val cropW = (width / scale).toInt().coerceAtMost(image.width)

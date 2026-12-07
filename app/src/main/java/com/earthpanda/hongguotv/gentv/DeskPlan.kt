@@ -17,8 +17,6 @@ internal sealed interface DeskArt {
     data class Resume(val cover: String, val fraction: Float) : DeskArt
     /** 16:10 cover for hosts without media_grid: poster centred on its own blurred backdrop. */
     data class Poster(val cover: String, val rank: Int?) : DeskArt
-    /** Full-screen blurred, darkened backdrop from the lead poster. */
-    data class Backdrop(val cover: String) : DeskArt
     /** White glyph on transparent, for text cards when nothing else is ready. */
     data class Glyph(val kind: GlyphKind) : DeskArt
 }
@@ -39,7 +37,6 @@ internal data class DeskLayout(
     val template: String,
     val title: String,
     val tiles: List<DeskTile>,
-    val backdrop: DeskArt.Backdrop?,
     val personal: Boolean,
 )
 
@@ -97,54 +94,54 @@ internal object DeskPlanner {
     /** Covers in a full grid: lead, shuffle, feature and one list of three. Eight would still fit the host queue. */
     const val GRID_IMAGES = 6
 
+    /**
+     * Every list shows its board's real top three, so each one reads from NO.1 down. A hot #1 lead may repeat as
+     * the chart's first row; that is what a chart is. Cards outside the lists never repeat anything.
+     */
     fun grid(inputs: DeskInputs, hour: Int): DeskLayout? {
-        val used = mutableSetOf<String>()
         val history = inputs.history.filter { it.series.coverUrl != null }
-        val hot = inputs.hot.filter { it.coverUrl != null }
         val tiles = mutableListOf<DeskTile>()
 
         val lead = history.firstOrNull()?.let(::resumeLead)
-            ?: hot.firstOrNull()?.let { hotLead(it, rank = it.rank ?: 1) }
+            ?: inputs.hot.firstOrNull { it.coverUrl != null }?.let { hotLead(it, rank = rankOf(it, inputs.hot)) }
             ?: return null
         tiles += lead.first
-        used += lead.second
 
-        tiles += shuffleTile(inputs, used)
-
-        // Lists first, so the feature card can come from whichever board the lists leave out.
-        val hotRows = hot.filter { it.id !in used }.take(3)
-        used += hotRows.map(SeriesSummary::id)
-        val moreHistory = history.drop(1).filter { it.series.id !in used }.take(3)
-        used += moreHistory.map { it.series.id }
+        val chart = inputs.hot.take(3)
+        val moreHistory = history.drop(1).take(3)
+        val shown = mutableSetOf(lead.second)
+        shown += chart.map(SeriesSummary::id)
+        shown += moreHistory.map { it.series.id }
         val boards = listOf("真人剧热播" to inputs.real, "漫剧热播" to inputs.comic, "AI剧热播" to inputs.ai)
-        // The genre list whose top rows overlap the hot list least, so its rank numerals start near 1.
+        // The genre board whose top three repeat the least of what is already on the desk.
         val genreList = if (moreHistory.isNotEmpty()) null else boards
-            .map { (label, list) -> label to list.withIndex().filter { (_, s) -> s.coverUrl != null && s.id !in used }.take(3) }
-            .filter { it.second.size == 3 }
-            .minByOrNull { (_, rows) -> rows.sumOf { (index, s) -> s.rank ?: (index + 1) } }
-        genreList?.second?.forEach { used += it.value.id }
+            .map { (label, list) -> label to list.take(3) }
+            .filter { (_, rows) -> rows.size == 3 && rows.all { it.coverUrl != null } }
+            .minByOrNull { (_, rows) -> rows.count { it.id in shown } }
+        genreList?.second?.forEach { shown += it.id }
 
-        // Among the boards the lists leave out, feature the best-ranked series not shown yet.
-        val featureSource = boards.filter { it.first != genreList?.first }
-            .mapNotNull { (label, list) ->
-                list.withIndex().firstOrNull { (_, s) -> s.coverUrl != null && s.id !in used }
-                    ?.let { (index, s) -> Triple(label, s, s.rank ?: (index + 1)) }
-            }
-            .minByOrNull { it.third }
-            ?.let { it.first to it.second }
-            ?: hot.firstOrNull { it.coverUrl != null && it.id !in used }?.let { "热播榜" to it }
-        featureSource?.let { (label, series) ->
-            used += series.id
+        // A board's own NO.1 from a board the lists leave out; otherwise its best series not on the desk yet.
+        val others = boards.filter { it.first != genreList?.first } + ("热播榜" to inputs.hot)
+        val feature = others.firstNotNullOfOrNull { (label, list) ->
+            list.firstOrNull()?.takeIf { it.coverUrl != null && it.id !in shown }?.let { label to it }
+        } ?: others.firstNotNullOfOrNull { (label, list) ->
+            list.firstOrNull { it.coverUrl != null && it.id !in shown }?.let { label to it }
+        }
+        feature?.let { (label, series) ->
+            val board = others.first { it.first == label }.second
             tiles += DeskTile(
                 id = "feature-${series.id}",
                 title = clean(series.title),
                 subtitle = heatLine(series),
-                art = DeskArt.Feature(series.coverUrl!!, "$label NO.${series.rank ?: 1}", clean(series.title), series.heat.orEmpty()),
+                art = DeskArt.Feature(series.coverUrl!!, "$label NO.${rankOf(series, board)}", clean(series.title), series.heat.orEmpty()),
                 actionId = DeskAction.series(series.id),
             )
         }
+        feature?.let { shown += it.second.id }
+        // Chosen last, so its fanned posters are ones the desk does not show anywhere else.
+        tiles.add(1, shuffleTile(inputs, shown))
         // Slot 3 must be filled before lists start, otherwise the host would promote a list row into it.
-        if (tiles.size < 3) return DeskLayout("media_grid", greeting(hour), tiles, backdrop(lead.first), history.isNotEmpty())
+        if (tiles.size < 3) return DeskLayout("media_grid", greeting(hour), tiles, history.isNotEmpty())
 
         // The list with covers sits beside the cards; the text chart closes the row on the right.
         moreHistory.forEach { entry ->
@@ -159,32 +156,30 @@ internal object DeskPlanner {
             )
         }
         genreList?.let { (label, rows) ->
-            rows.forEach { (index, series) ->
+            rows.forEach { series ->
                 tiles += DeskTile(
                     id = "genre-${series.id}",
                     title = shortTitle(series.title),
                     subtitle = series.heat?.trim()?.takeIf(String::isNotEmpty) ?: heatLine(series),
-                    art = DeskArt.Ranked(series.coverUrl!!, series.rank ?: (index + 1)),
+                    art = DeskArt.Ranked(series.coverUrl!!, rankOf(series, rows)),
                     actionId = DeskAction.series(series.id),
                     group = label,
                 )
             }
         }
-        // The chart is typographic: rank and heat in words. GenTV drops images past its queue while a neighbouring
-        // tile is still decoding, so the grid keeps to six covers and never shows an empty thumbnail.
-        hotRows.forEach { series ->
+        // The chart is typographic: GenTV drops images past its queue while a neighbouring tile is still decoding,
+        // so the grid keeps to [GRID_IMAGES] covers and never shows an empty thumbnail.
+        chart.forEach { series ->
             tiles += DeskTile(
-                id = "hot-${series.id}",
+                id = "chart-${series.id}",
                 title = shortTitle(series.title),
-                subtitle = listOfNotNull(
-                    "NO.${series.rank ?: (hot.indexOf(series) + 1)}",
-                    series.heat?.trim()?.takeIf(String::isNotEmpty),
-                ).joinToString(" · "),
+                subtitle = listOfNotNull("NO.${rankOf(series, chart)}", series.heat?.trim()?.takeIf(String::isNotEmpty))
+                    .joinToString(" · "),
                 actionId = DeskAction.series(series.id),
                 group = "热播榜",
             )
         }
-        return DeskLayout("media_grid", greeting(hour), tiles.take(GRID_LIMIT), backdrop(lead.first), history.isNotEmpty())
+        return DeskLayout("media_grid", greeting(hour), tiles.take(GRID_LIMIT), history.isNotEmpty())
     }
 
     /** For hosts without `mediaGrid`: one row, lead first, every cover 16:10. */
@@ -204,18 +199,18 @@ internal object DeskPlanner {
             )
         }
         tiles += shuffleTile(inputs, used)
-        inputs.hot.filter { it.coverUrl != null && it.id !in used }.take(ROW_LIMIT - tiles.size).forEachIndexed { index, series ->
+        // The hot posters are the chart's own top entries, numbered from NO.1 even if one is also being resumed.
+        inputs.hot.take(ROW_LIMIT - tiles.size).filter { it.coverUrl != null }.forEach { series ->
             tiles += DeskTile(
                 id = "hot-${series.id}",
                 title = clean(series.title),
                 subtitle = heatLine(series),
-                art = DeskArt.Poster(series.coverUrl!!, series.rank ?: (index + 1)),
+                art = DeskArt.Poster(series.coverUrl!!, rankOf(series, inputs.hot)),
                 actionId = DeskAction.series(series.id),
             )
         }
         if (tiles.size < 2) return null
-        val backdropCover = history.firstOrNull()?.series?.coverUrl ?: inputs.hot.firstOrNull()?.coverUrl
-        return DeskLayout("media_row", greeting(hour), tiles, backdropCover?.let(DeskArt::Backdrop), history.isNotEmpty())
+        return DeskLayout("media_row", greeting(hour), tiles, history.isNotEmpty())
     }
 
     /** Shown at once on a cold start, before any poster is on disk. Glyph text cards, no network. */
@@ -227,7 +222,6 @@ internal object DeskPlanner {
             add(DeskTile("starter-shuffle", "随心看", "打开就播，上下换剧", DeskArt.Glyph(GlyphKind.PLAY), actionId = DeskAction.SHUFFLE))
             add(DeskTile("starter-rank", "热播榜", "此刻大家都在看", DeskArt.Glyph(GlyphKind.FLAME), actionId = DeskAction.RANKING))
         },
-        backdrop = null,
         personal = false,
     )
 
@@ -260,6 +254,7 @@ internal object DeskPlanner {
         // One poster from each genre reads as "anything goes"; the hot list fills gaps.
         val covers = listOf(inputs.real, inputs.comic, inputs.ai, inputs.hot)
             .mapNotNull { list -> list.firstOrNull { it.coverUrl != null && it.id !in used }?.coverUrl }
+            .plus(inputs.hot.filter { it.id !in used }.mapNotNull(SeriesSummary::coverUrl))
             .plus(inputs.hot.mapNotNull(SeriesSummary::coverUrl))
             .distinct()
             .take(3)
@@ -272,13 +267,9 @@ internal object DeskPlanner {
         )
     }
 
-    /**
-     * GenTV decodes desk images on two threads with eight queue slots and drops what does not fit, and a tile the
-     * viewer just left can still hold both threads. The grid keeps to [GRID_IMAGES] covers and leaves the owner's
-     * wallpaper alone; the row keeps its backdrop.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    private fun backdrop(lead: DeskTile): DeskArt.Backdrop? = null
+    /** The board's own rank when it gives one, otherwise the position in the board (1-based). */
+    private fun rankOf(series: SeriesSummary, board: List<SeriesSummary>): Int =
+        series.rank ?: (board.indexOf(series) + 1)
 
     internal fun seriesFraction(entry: ContinueWatchingEntry): Float {
         val count = entry.series.episodeCount

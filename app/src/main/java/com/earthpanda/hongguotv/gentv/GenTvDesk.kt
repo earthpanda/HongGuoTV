@@ -135,7 +135,7 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
     }
 
     private suspend fun render(layout: DeskLayout): Stored {
-        val arts = (layout.tiles.mapNotNull(DeskTile::art) + listOfNotNull(layout.backdrop)).distinct()
+        val arts = layout.tiles.mapNotNull(DeskTile::art).distinct()
         val names = coroutineScope {
             arts.map { art -> async { art to paintIfMissing(art) } }.awaitAll()
         }.toMap()
@@ -157,8 +157,8 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
             tile.group?.let { item.put("group", it) }
             items.put(item)
         }
-        val background = layout.backdrop?.let(nameOf)?.let(::uriString)
-        val id = digest(items.toString() + background).take(16)
+        // No background: the cards sit on the viewer's own GenTV wallpaper.
+        val id = digest(items.toString()).take(16)
         return JSONObject()
             .put("protocolMajor", 1)
             .put("snapshotId", "hongguo-$id")
@@ -166,7 +166,6 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
             .put("title", layout.title)
             .put("privacy", if (layout.personal) "personal" else "public")
             .put("ttlSeconds", ttlSeconds)
-            .put("background", background ?: JSONObject.NULL)
             .put("items", items)
             .toString()
     }
@@ -184,7 +183,6 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
                 is DeskArt.Ranked -> poster(art.cover)?.let { DeskPainter.ranked(it, art.rank) }
                 is DeskArt.Resume -> poster(art.cover)?.let { DeskPainter.resume(it, art.fraction) }
                 is DeskArt.Poster -> poster(art.cover)?.let { DeskPainter.poster(it, art.rank) }
-                is DeskArt.Backdrop -> poster(art.cover)?.let(DeskPainter::backdrop)
                 is DeskArt.Glyph -> DeskPainter.glyph(art.kind)
             }
         } catch (e: Exception) {
@@ -195,7 +193,7 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
         val temp = File(artDir, "$name.tmp")
         temp.outputStream().use { out ->
             if (art is DeskArt.Glyph) bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            else bitmap.compress(Bitmap.CompressFormat.JPEG, if (art is DeskArt.Backdrop) 80 else 86, out)
+            else bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
         }
         bitmap.recycle()
         return if (temp.renameTo(file)) name else null
@@ -209,7 +207,6 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
             is DeskArt.Ranked -> "ranked"
             is DeskArt.Resume -> "resume"
             is DeskArt.Poster -> "poster"
-            is DeskArt.Backdrop -> "backdrop"
             is DeskArt.Glyph -> "glyph"
         }
         // Progress moves constantly; round it so a few seconds of viewing do not repaint the thumbnail.
@@ -289,7 +286,7 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
         private const val TAG = "GenTvDesk"
         private const val KEY_HAS_HISTORY = "has_history"
         private const val KEY_USED_AT = "used_at"
-        private const val DESIGN_VERSION = 8
+        private const val DESIGN_VERSION = 10
         private const val STALE_MS = 10 * 60_000L
         private const val MIN_INTERVAL_MS = 5_000L
         private const val MAX_POSTER_BYTES = 2L * 1024 * 1024
