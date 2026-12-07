@@ -34,7 +34,7 @@ internal class HongGuoContentGateway(
     private val appApi: HongGuoAppApi,
     private val resolver: EpisodeSourceResolver,
 ) : ContentGateway by demo {
-    private data class SearchResults(val query: String, val series: List<SeriesSummary>)
+    private data class SearchResults(val query: String, val local: List<SeriesSummary>?)
     private data class CachedDetail(val detail: SeriesDetail, val expiresAt: Long)
 
     private val loaded = linkedMapOf<String, SeriesSummary>()
@@ -53,23 +53,40 @@ internal class HongGuoContentGateway(
     override suspend fun search(keyword: String, cursor: Long, searchId: String, backtrace: String): SearchPage {
         val term = keyword.trim()
         if (term.isEmpty()) return SearchPage(emptyList(), 0, false, "", "")
-        val (id, matches) = if (cursor == 0L) {
-            val suggestions = catalog.searchSuggestions(term)
-            val cached = synchronized(loaded) { loaded.values.filter { it.title.contains(term, ignoreCase = true) } }
-            val results = (suggestions.filter { it.title.contains(term, ignoreCase = true) } + cached)
-                .distinctBy(SeriesSummary::id)
-                .map { if (it.type == null) it.copy(type = knownSeriesType(it.id)) else it }
-            val id = UUID.randomUUID().toString()
-            searchResults.put(id, SearchResults(term, results))
-            id to results
-        } else {
-            val existing = searchResults.get(searchId)?.takeIf { it.query == term }
-                ?: throw IOException("搜索结果已过期，请重新搜索")
-            searchId to existing.series
+        val id = if (cursor == 0L) UUID.randomUUID().toString() else searchId
+        if (cursor < 0 || cursor >= Int.MAX_VALUE.toLong()) throw IOException("搜索页码无效")
+        val cached = if (cursor == 0L) synchronized(loaded) {
+            loaded.values.filter { it.title.contains(term, ignoreCase = true) }
+        } else emptyList()
+        val session = if (cursor == 0L) {
+            val primary = try { catalog.primarySearchSuggestions(term) } catch (problem: IOException) {
+                android.util.Log.w("CatalogSource", "list=search source=edwin-suggestions error=${problem.javaClass.simpleName}")
+                null
+            }
+            if (primary != null) {
+                val results = (primary.filter { it.title.contains(term, ignoreCase = true) } + cached)
+                    .distinctBy(SeriesSummary::id)
+                    .map { if (it.type == null) it.copy(type = knownSeriesType(it.id)) else it }
+                SearchResults(term, results)
+            } else SearchResults(term, null)
+        } else searchResults.get(id)?.takeIf { it.query == term }
+            ?: throw IOException("搜索结果已过期，请重新搜索")
+        searchResults.put(id, session)
+        session.local?.let { matches ->
+            val start = cursor.coerceAtMost(matches.size.toLong()).toInt()
+            val end = (start + 40).coerceAtMost(matches.size)
+            val rows = matches.subList(start, end)
+            remember(SeriesPage(rows, end.toLong(), end < matches.size))
+            return SearchPage(rows, end.toLong(), end < matches.size, id, "")
         }
-        val start = cursor.coerceIn(0, matches.size.toLong()).toInt()
-        val end = (start + 40).coerceAtMost(matches.size)
-        return SearchPage(matches.subList(start, end), end.toLong(), end < matches.size, id, "")
+        val page = try { catalog.searchFallback(term, (cursor + 1).toInt()) } catch (problem: IOException) {
+            if (cursor != 0L || cached.isEmpty()) throw problem
+            SeriesPage(emptyList(), 1, false)
+        }
+        val matches = (page.series + cached).distinctBy(SeriesSummary::id)
+            .map { if (it.type == null) it.copy(type = knownSeriesType(it.id)) else it }
+        remember(SeriesPage(matches, page.cursor, page.hasMore))
+        return SearchPage(matches, page.cursor, page.hasMore, id, "")
     }
 
     override suspend fun seriesDetail(seriesId: String): SeriesDetail {
@@ -107,14 +124,16 @@ internal class HongGuoContentGateway(
             }
             Triple(website.await(), appDirectory.await(), directory.await())
         }
+        val known = synchronized(loaded) { loaded[seriesId] }
         val title = row?.text("series_name")?.takeIf(String::isNotBlank)
             ?: serviceDirectory?.title
+            ?: known?.title
             ?: throw IOException("红果剧集详情暂不可用")
-        val listedCount = (row?.get("episode_cnt") as? JsonPrimitive)?.intOrNull ?: 0
+        val listedCount = (row?.get("episode_cnt") as? JsonPrimitive)?.intOrNull ?: known?.episodeCount ?: 0
         val series = SeriesSummary(
             id = seriesId,
             title = title,
-            coverUrl = row?.text("series_cover")?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString() ?: serviceDirectory?.cover,
+            coverUrl = row?.text("series_cover")?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString() ?: serviceDirectory?.cover ?: known?.coverUrl,
             episodeCount = maxOf(
                 listedCount,
                 appEpisodeIds?.size ?: 0,
@@ -172,7 +191,7 @@ internal class HongGuoContentGateway(
                 .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) },
             recordNumber = row?.text("record_number").orEmpty(),
             seasonGroupId = (row?.get("season_info") as? JsonObject)?.text("series_group_id").orEmpty(),
-            episodeDirectoryUnavailable = listedCount > 0 && episodes.isEmpty(),
+            episodeDirectoryUnavailable = episodes.isEmpty() && (listedCount > 0 || row == null),
         ).also { detail ->
             if (!detail.episodeDirectoryUnavailable) {
                 details.put(seriesId, CachedDetail(detail, System.nanoTime() + DIRECTORY_TTL_NS))

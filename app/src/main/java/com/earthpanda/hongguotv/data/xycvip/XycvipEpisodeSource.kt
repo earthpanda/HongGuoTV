@@ -1,6 +1,7 @@
 package com.earthpanda.hongguotv.data.xycvip
 
 import android.os.SystemClock
+import android.content.Context
 import android.util.Log
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.QuickJsException
@@ -27,106 +28,47 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
+import org.json.JSONArray
 import org.json.JSONObject
 
 @OptIn(ExperimentalUnsignedTypes::class)
-internal class XycvipEpisodeSource : EpisodeSource {
+internal class XycvipEpisodeSource(context: Context) : EpisodeSource {
     override val id = "xycvip"
     private val http = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
         .callTimeout(4, TimeUnit.SECONDS)
         .build()
-    private val script = XycvipScript(http)
+    private val script = XycvipScript(http, context.applicationContext)
     private val lock = Mutex()
     private val cache = LinkedHashMap<String, CachedValue>(16, 0.75f, true)
     private val random = SecureRandom()
+
+    suspend fun preload() = withContext(Dispatchers.IO) { script.load(); Unit }
 
     override suspend fun resolve(episode: EpisodeRef): EpisodeSourceResult = withContext(Dispatchers.IO) {
         if (!VIDEO_ID.matches(episode.seriesId) || !VIDEO_ID.matches(episode.episodeId)) {
             return@withContext EpisodeSourceResult.Unavailable
         }
         try {
-            val source = script.load()
-            lock.withLock {
-                val deadline = SystemClock.elapsedRealtime() + SCRIPT_TIMEOUT_MS
-                val jobScope = this
-                QuickJs.create(Dispatchers.IO).use { runtime ->
-                    runtime.memoryLimit = 32L * 1024 * 1024
-                    runtime.define("host") {
-                        function("fetch") { args ->
-                            jobScope.ensureActive()
-                            try {
-                                fetch(args.firstOrNull(), deadline)
-                            } catch (problem: IOException) {
-                                Log.w(TAG, "fetch failed type=${problem.javaClass.simpleName} detail=${problem.message?.takeIf { it.startsWith("xycvip ") }}")
-                                throw problem
-                            }
-                        }
-                        function("utf8Encode") { args ->
-                            args.firstOrNull().toString().toByteArray(Charsets.UTF_8).toUByteArray()
-                        }
-                        function("utf8Decode") { args ->
-                            bytes(args.firstOrNull()).toString(Charsets.UTF_8)
-                        }
-                        function("base64Encode") { args -> Base64.getEncoder().encodeToString(bytes(args.firstOrNull())) }
-                        function("base64Decode") { args -> Base64.getDecoder().decode(args.firstOrNull().toString()).toUByteArray() }
-                        function("randomBytes") { args ->
-                            val size = (args.firstOrNull() as? Number)?.toInt() ?: 0
-                            require(size in 0..65536)
-                            ByteArray(size).also(random::nextBytes).toUByteArray()
-                        }
-                        function("cacheGet") { args ->
-                            val key = args.firstOrNull().toString()
-                            cache[key]?.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }?.value
-                        }
-                        function("cacheSet") { args ->
-                            val key = args.firstOrNull().toString()
-                            val ttl = (args.getOrNull(2) as? Number)?.toLong()?.coerceIn(0, MAX_CACHE_TTL_MS)
-                            cache[key] = CachedValue(args.getOrNull(1)?.toString(), SystemClock.elapsedRealtime() + (ttl ?: MAX_CACHE_TTL_MS))
-                            if (cache.size > 128) cache.remove(cache.keys.first())
-                            null
-                        }
-                        function("sleep") { args ->
-                            val duration = (args.firstOrNull() as? Number)?.toLong() ?: 0
-                            Thread.sleep(duration.coerceIn(0, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)))
-                            null
-                        }
-                    }
-                    runtime.evaluate<Any?>(DEVICE_CACHE_BRIDGE)
-                    runtime.evaluate<Any?>(source, filename = "xycvip-main.js")
-                    val args = JSONObject().put("dramaId", episode.seriesId)
-                        .put("chapter", JSONObject().put("id", "hongguo:${episode.seriesId}:${episode.episodeId}"))
-                        .put("maxQuality", 1080)
-                    runtime.evaluate<Any?>(
-                        """
-                        globalThis.__episodeResult = null;
-                        Promise.resolve(globalThis.HongguoAPI.resolveMedia($args)).then(function (v) {
-                            globalThis.__episodeResult = JSON.stringify({ value: v });
-                        }, function (error) {
-                            globalThis.__episodeResult = JSON.stringify({ failure: String(error && error.code || "script_error") });
-                        });
-                        """.trimIndent(),
-                    )
-                    val result = JSONObject(runtime.evaluate<String>("globalThis.__episodeResult || '{}'"))
-                    val media = result.optJSONObject("value")
-                    if (media == null) {
-                        val failure = result.optString("failure")
-                        val reason = failure.takeIf { ERROR_CODE.matches(it) } ?: "no_urls"
-                        return@withLock EpisodeSourceResult.Failed(reason)
-                    }
-                    val url = media.optString("url").toHttpUrlOrNull()?.takeIf(::safeUpstream)?.toString()
-                        ?: return@withLock EpisodeSourceResult.Failed("no_urls")
-                    val key = media.optString("key").takeIf(String::isNotBlank)
-                    val contentKeys = if (key != null) {
-                        val decoded = decodeKey(key) ?: return@withLock EpisodeSourceResult.Failed("invalid_media_key")
-                        mapOf(url to decoded)
-                    } else {
-                        emptyMap()
-                    }
-                    EpisodeSourceResult.Available(listOf(url), contentKeys)
-                }
+            val args = JSONObject().put("dramaId", episode.seriesId)
+                .put("chapter", JSONObject().put("id", "hongguo:${episode.seriesId}:${episode.episodeId}"))
+                .put("maxQuality", 1080)
+            val result = call("resolveMedia", JSONArray().put(args))
+            val media = result.optJSONObject("value")
+            if (media == null) {
+                val failure = result.optString("failure")
+                val reason = failure.takeIf { ERROR_CODE.matches(it) } ?: "no_urls"
+                return@withContext EpisodeSourceResult.Failed(reason)
             }
+            val url = media.optString("url").toHttpUrlOrNull()?.takeIf(::safeUpstream)?.toString()
+                ?: return@withContext EpisodeSourceResult.Failed("no_urls")
+            val key = media.optString("key").takeIf(String::isNotBlank)
+            val contentKeys = if (key != null) {
+                val decoded = decodeKey(key) ?: return@withContext EpisodeSourceResult.Failed("invalid_media_key")
+                mapOf(url to decoded)
+            } else emptyMap()
+            EpisodeSourceResult.Available(listOf(url), contentKeys)
         } catch (problem: IOException) {
             Log.w(TAG, "request failed type=${problem.javaClass.simpleName} cause=${problem.cause?.javaClass?.simpleName}")
             EpisodeSourceResult.Failed("script_io")
@@ -140,6 +82,71 @@ internal class XycvipEpisodeSource : EpisodeSource {
             EpisodeSourceResult.Failed("unsupported_runtime")
         } catch (_: IllegalArgumentException) {
             EpisodeSourceResult.Failed("invalid_script_request")
+        }
+    }
+
+    internal suspend fun call(method: String, args: JSONArray): JSONObject = withContext(Dispatchers.IO) {
+        require(method in setOf("resolveMedia", "catalogPage", "search", "rankingBoards", "rankingPage"))
+        val source = script.load()
+        lock.withLock {
+            val deadline = SystemClock.elapsedRealtime() + SCRIPT_TIMEOUT_MS
+            val jobScope = this
+            QuickJs.create(Dispatchers.IO).use { runtime ->
+                runtime.memoryLimit = 32L * 1024 * 1024
+                runtime.define("host") {
+                    function("fetch") { args ->
+                        jobScope.ensureActive()
+                        try {
+                            fetch(args.firstOrNull(), deadline)
+                        } catch (problem: IOException) {
+                            Log.w(TAG, "fetch failed type=${problem.javaClass.simpleName} detail=${problem.message?.takeIf { it.startsWith("xycvip ") }}")
+                            throw problem
+                        }
+                    }
+                    function("utf8Encode") { args ->
+                        args.firstOrNull().toString().toByteArray(Charsets.UTF_8).toUByteArray()
+                    }
+                    function("utf8Decode") { args ->
+                        bytes(args.firstOrNull()).toString(Charsets.UTF_8)
+                    }
+                    function("base64Encode") { args -> Base64.getEncoder().encodeToString(bytes(args.firstOrNull())) }
+                    function("base64Decode") { args -> Base64.getDecoder().decode(args.firstOrNull().toString()).toUByteArray() }
+                    function("randomBytes") { args ->
+                        val size = (args.firstOrNull() as? Number)?.toInt() ?: 0
+                        require(size in 0..65536)
+                        ByteArray(size).also(random::nextBytes).toUByteArray()
+                    }
+                    function("cacheGet") { args ->
+                        val key = args.firstOrNull().toString()
+                        cache[key]?.takeIf { it.expiresAt > SystemClock.elapsedRealtime() }?.value
+                    }
+                    function("cacheSet") { args ->
+                        val key = args.firstOrNull().toString()
+                        val ttl = (args.getOrNull(2) as? Number)?.toLong()?.coerceIn(0, MAX_CACHE_TTL_MS)
+                        cache[key] = CachedValue(args.getOrNull(1)?.toString(), SystemClock.elapsedRealtime() + (ttl ?: MAX_CACHE_TTL_MS))
+                        if (cache.size > 128) cache.remove(cache.keys.first())
+                        null
+                    }
+                    function("sleep") { args ->
+                        val duration = (args.firstOrNull() as? Number)?.toLong() ?: 0
+                        Thread.sleep(duration.coerceIn(0, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0)))
+                        null
+                    }
+                }
+                runtime.evaluate<Any?>(DEVICE_CACHE_BRIDGE)
+                runtime.evaluate<Any?>(source, filename = "xycvip-main.js")
+                runtime.evaluate<Any?>(
+                    """
+                    globalThis.__episodeResult = null;
+                    Promise.resolve(globalThis.HongguoAPI["$method"].apply(null, $args)).then(function (v) {
+                        globalThis.__episodeResult = JSON.stringify({ value: v });
+                    }, function (error) {
+                        globalThis.__episodeResult = JSON.stringify({ failure: String(error && error.code || "script_error") });
+                    });
+                    """.trimIndent(),
+                )
+                JSONObject(runtime.evaluate<String>("globalThis.__episodeResult || '{}'"))
+            }
         }
     }
 

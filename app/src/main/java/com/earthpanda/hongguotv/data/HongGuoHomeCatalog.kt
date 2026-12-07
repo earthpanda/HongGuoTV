@@ -5,6 +5,7 @@ import com.earthpanda.hongguotv.model.RankingBoard
 import com.earthpanda.hongguotv.model.SeriesPage
 import com.earthpanda.hongguotv.model.SeriesSummary
 import com.earthpanda.hongguotv.model.SeriesType
+import com.earthpanda.hongguotv.data.xycvip.XycvipCatalogSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -32,6 +33,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 internal class HongGuoHomeCatalog(
+    private val scriptCatalog: XycvipCatalogSource? = null,
+    private val appCatalog: AppCatalogSource? = null,
+    private val appRank: AppRankSource? = null,
+    private val appSearch: AppSearchSource? = null,
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build(),
     private val site: HttpUrl = "https://hongguoduanju.com/".toHttpUrl(),
 ) {
@@ -40,6 +45,7 @@ internal class HongGuoHomeCatalog(
 
     private val categoryCache = LruCache<CategoryKey, CachedPage>(24)
     private val categoryLocks = SeriesType.entries.associateWith { Mutex() }
+    private val fallback = CatalogFallback()
 
     /** Recommendation takes a 1-based page. Lists take 0 initially and the returned cursor thereafter. */
     suspend fun recommendations(page: Int): SeriesPage = coroutineScope {
@@ -58,6 +64,13 @@ internal class HongGuoHomeCatalog(
 
     suspend fun ranking(cursor: Long = 0, board: RankingBoard = RankingBoard.HOT): SeriesPage {
         val page = requestPage(cursor)
+        val sources = mutableListOf(CatalogFallback.Source("edwin-website") { websiteRanking(board, it) })
+        scriptCatalog?.let { source -> sources.add(CatalogFallback.Source("xycvip-app") { source.ranking(board, it) }) }
+        appRank?.let { source -> sources.add(CatalogFallback.Source("app-ranking") { source.ranking(board, it) }) }
+        return fallback.page("rank:${board.name}", page, sources)
+    }
+
+    private suspend fun websiteRanking(board: RankingBoard, page: Int): SeriesPage {
         val data = loadPage("rank/${board.path}", page)
         val content = data["rank_${board.path}/page"].objectValue()?.get("content").objectValue()
             ?: throw IOException("红果榜单暂不可用")
@@ -73,6 +86,15 @@ internal class HongGuoHomeCatalog(
         categoryCache.get(key)?.let { cached ->
             if (System.nanoTime() - cached.loadedAtNs < CATEGORY_CACHE_LIFETIME_NS) return cached.page
         }
+        val sources = mutableListOf(CatalogFallback.Source("edwin-website") { websiteCategory(type, it) })
+        scriptCatalog?.let { source -> sources.add(CatalogFallback.Source("xycvip-app") { source.category(type, it) }) }
+        appCatalog?.let { source -> sources.add(CatalogFallback.Source("app-landpage") { source.category(type, it) }) }
+        val result = fallback.page("category:${type.name}", page, sources)
+        categoryCache.put(key, CachedPage(result, System.nanoTime()))
+        result
+    }
+
+    private suspend fun websiteCategory(type: SeriesType, page: Int): SeriesPage {
         val path = when (type) {
             SeriesType.SHORT -> "real-drama"
             SeriesType.COMIC -> "comic-drama"
@@ -80,12 +102,10 @@ internal class HongGuoHomeCatalog(
         }
         val data = loadPage("category/$path", page)
         val content = data["category_$"].objectValue() ?: throw IOException("红果分类暂不可用")
-        val result = readPage(content, "recommendList", page) { row ->
+        return readPage(content, "recommendList", page) { row ->
             summary(row.text("series_id"), row.text("series_name"), row.text("series_cover"), row.int("episode_cnt"))
                 ?.copy(type = type)
         }
-        categoryCache.put(key, CachedPage(result, System.nanoTime()))
-        result
     }
 
     fun knownSeriesType(seriesId: String): SeriesType? =
@@ -141,6 +161,33 @@ internal class HongGuoHomeCatalog(
 
     suspend fun searchSuggestions(query: String): List<SeriesSummary> =
         findSeries("incent_resource/suggestion", "suggest_list", query, "app_id" to "8662", "count" to "50")
+
+    suspend fun primarySearchSuggestions(query: String): List<SeriesSummary> =
+        findSeries("incent_resource/suggestion", "suggest_list", query, "app_id" to "8662", "count" to "50", strict = true)
+
+    suspend fun searchFallback(query: String, page: Int): SeriesPage {
+        val sources = mutableListOf(CatalogFallback.Source("edwin-search") { websiteSearch(query, it) })
+        scriptCatalog?.let { source -> sources.add(CatalogFallback.Source("xycvip-search") { source.search(query, it) }) }
+        appSearch?.let { source -> sources.add(CatalogFallback.Source("app-search") { source.search(query, it) }) }
+        return fallback.page("search:$query", page, sources, emptyIsFailure = false)
+    }
+
+    private suspend fun websiteSearch(query: String, page: Int): SeriesPage {
+        val url = requireNotNull(site.resolve("api/search/result")).newBuilder()
+            .addQueryParameter("query", query).addQueryParameter("page", page.toString()).build()
+        val request = Request.Builder().url(url).header("Accept", "application/json").header("Referer", site.toString())
+            .header("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Mobile/15E148 Safari/604.1")
+            .header("Accept-Language", "zh-CN,zh;q=0.9").build()
+        val data = try { Json.parseToJsonElement(client.newCall(request).readBody()).objectValue() }
+            catch (error: IllegalArgumentException) { throw IOException("搜索返回格式无效", error) }
+            ?: throw IOException("搜索返回格式无效")
+        val items = data["searchList"] as? JsonArray ?: throw IOException("搜索返回缺少结果")
+        val rows = items.mapNotNull { it.objectValue()?.get("video_data").objectValue() }.mapNotNull { row ->
+            summary(row.text("series_id"), row.text("series_title"), row.text("series_cover"), row.int("episode_cnt"))
+        }.distinctBy(SeriesSummary::id)
+        if (items.isNotEmpty() && rows.isEmpty()) throw IOException("搜索返回缺少剧集")
+        return SeriesPage(rows, page.toLong(), data.text("hasMore") == "true" && rows.isNotEmpty())
+    }
 
     suspend fun nextSeason(series: SeriesSummary, groupId: String): SeriesSummary? {
         if (!SERIES_ID.matches(groupId) || groupId == "0") return null

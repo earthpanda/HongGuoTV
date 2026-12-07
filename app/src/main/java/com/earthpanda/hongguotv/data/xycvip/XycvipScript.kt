@@ -1,5 +1,7 @@
 package com.earthpanda.hongguotv.data.xycvip
 
+import android.content.Context
+import android.util.Log
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -14,16 +16,25 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.brotli.dec.BrotliInputStream
 
-internal class XycvipScript(private val client: OkHttpClient) {
+internal class XycvipScript(private val client: OkHttpClient, private val context: Context) {
     private val lock = Mutex()
     private var script: String? = null
 
     suspend fun load(): String = lock.withLock {
-        script ?: download().also { script = it }
+        script ?: loadBundledOrDownload().also { script = it }
     }
 
-    private fun download(): String {
-        val blob = downloadArchive()
+    private fun loadBundledOrDownload(): String = try {
+        context.assets.open("hongguo-api-1.0.10.br").use { decodeArchive(it.readLimited(MAX_BLOB)) }
+    } catch (problem: IOException) {
+        Log.w("XycvipSource", "bundled script unavailable: ${problem.javaClass.simpleName}")
+        download()
+    }
+
+    private fun download(): String = decodeArchive(downloadArchive())
+
+    private fun decodeArchive(blob: ByteArray): String {
+        if (digest(blob) != ARCHIVE_HASH) throw IOException("xycvip archive checksum mismatch")
         if (blob.size <= HEADER_SIZE || blob.copyOfRange(0, 4).toString(Charsets.US_ASCII) != "HGJS" ||
             blob[4] != 1.toByte()
         ) throw IOException("xycvip script archive invalid")

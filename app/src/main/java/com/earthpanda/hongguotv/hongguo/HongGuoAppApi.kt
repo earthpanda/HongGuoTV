@@ -14,6 +14,8 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.CookieJar
@@ -24,6 +26,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
+import org.json.JSONArray
 import org.json.JSONException
 
 /**
@@ -130,6 +133,60 @@ internal class HongGuoAppApi(context: Context) {
             }
         }
         throw IOException("完整分集暂不可用", failure)
+    }
+
+    /** Anonymous app catalogue, using the registered profile shared with playback. */
+    suspend fun catalogPage(genre: String, offset: Int, sessionId: String, host: String): JSONObject {
+        require(genre in setOf("short_play", "comic_series", "ai_series"))
+        require(host in setOf(HOST_A, HOST_B))
+        require(offset >= 0 && sessionId.length <= 512)
+        val who = withContext(Dispatchers.IO) { identity() }
+        val scene = if (genre == "short_play") "default" else genre
+        val selections = JSONObject().put("genre", JSONArray().put(genre)).put("sort", JSONArray().put("online_time"))
+        for (key in listOf("gender", "category_dim_theme", "category_dim_role", "category_dim_epoch", "online_time", "creation_status")) {
+            selections.put(key, JSONArray())
+        }
+        val payload = JSONObject().put("req_scene", scene).put("offset", offset).put("limit", 18)
+            .put("req_type", "only_content").put("need_selector_panel", false)
+            .put("client_req_type", if (offset > 0) 2 else 3).put("session_id", sessionId)
+            .put("filter_ids", "").put("select_items", selections).toString().toByteArray(Charsets.UTF_8)
+        val signed = playbackSigner.signPlayback("https://$host/reading/distribution/category/landpage/v/", playbackProfile(who), payload)
+        val request = Request.Builder().url(signed.url)
+            .header("User-Agent", VendorConstants.VIDEO_UA.replace("/71332", "/73932"))
+            .header("Accept", "application/json")
+            .apply { signed.headers.forEach { (key, value) -> header(key, value) } }
+            .apply { if (who.cookie.isNotBlank()) header("Cookie", who.cookie) }
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        val result = try { JSONObject(executePlayback(request, timeoutMs = 6_000)) } catch (problem: JSONException) {
+            throw IOException("分类响应格式无效", problem)
+        }
+        if (result.optInt("code", result.optInt("Code", 0)) != 0) throw IOException("分类请求被拒绝")
+        return result.optJSONObject("data") ?: throw IOException("分类响应缺少数据")
+    }
+
+    suspend fun catalogRequest(path: String, parameters: Map<String, String>): JSONObject {
+        require(path in setOf("/reading/bookapi/plan/v", "/reading/bookapi/bookmall/cell/change/v", "/reading/bookapi/search/tab/v"))
+        val who = withContext(Dispatchers.IO) { identity() }
+        var failure: IOException? = null
+        for (host in listOf(PRIMARY_HOST, HOST_A, HOST_B)) {
+            try {
+                val signed = playbackSigner.signPlayback("https://$host$path", playbackProfile(who) + parameters)
+                val request = Request.Builder().url(signed.url)
+                    .apply { signed.headers.forEach { (key, value) -> header(key, value) } }
+                    .header("User-Agent", VendorConstants.VIDEO_UA.replace("/71332", "/73932"))
+                    .apply { if (who.cookie.isNotBlank()) header("Cookie", who.cookie) }
+                    .get().build()
+                val result = try { JSONObject(executePlayback(request, timeoutMs = 6_000)) } catch (error: JSONException) {
+                    throw IOException("内容响应格式无效", error)
+                }
+                if (result.optInt("code", result.optInt("Code", 0)) != 0) throw IOException("内容请求被拒绝")
+                return result
+            } catch (error: PlaybackHttpException) {
+                if (error.status in setOf(401, 403, 429)) throw error
+                failure = error
+            } catch (error: IOException) { failure = error }
+        }
+        throw IOException("App 内容暂不可用", failure)
     }
 
     suspend fun playbackUrls(episodeId: String, route: PlaybackRoute): List<PlaybackMedia> {
@@ -352,8 +409,9 @@ internal class HongGuoAppApi(context: Context) {
     private fun execute(request: Request): String =
         http.newCall(request).execute().use { readResponse(request, it) }
 
-    private suspend fun executePlayback(request: Request): String = suspendCancellableCoroutine { continuation ->
+    private suspend fun executePlayback(request: Request, timeoutMs: Long? = null): String = suspendCancellableCoroutine { continuation ->
         val call = http.newCall(request)
+        if (timeoutMs != null) call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)

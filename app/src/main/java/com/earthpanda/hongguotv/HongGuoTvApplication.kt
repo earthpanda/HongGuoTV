@@ -1,8 +1,12 @@
 package com.earthpanda.hongguotv
 
 import android.app.Application
+import android.util.Log
 import com.earthpanda.hongguotv.contract.ContentGateway
 import com.earthpanda.hongguotv.data.DemoContentGateway
+import com.earthpanda.hongguotv.data.AppCatalogSource
+import com.earthpanda.hongguotv.data.AppRankSource
+import com.earthpanda.hongguotv.data.AppSearchSource
 import com.earthpanda.hongguotv.data.EpisodeSourceResolver
 import com.earthpanda.hongguotv.data.HongGuoAppEpisodeSource
 import com.earthpanda.hongguotv.data.HongGuoContentGateway
@@ -17,11 +21,27 @@ import com.earthpanda.hongguotv.data.SkydeadpengWebEpisodeSource
 import com.earthpanda.hongguotv.data.aston314EpisodeSources
 import com.earthpanda.hongguotv.data.skydeadpengEpisodeSources
 import com.earthpanda.hongguotv.data.xycvip.XycvipEpisodeSource
+import com.earthpanda.hongguotv.data.xycvip.XycvipCatalogSource
 import com.earthpanda.hongguotv.hongguo.HongGuoAppApi
 import com.earthpanda.hongguotv.hongguo.HongGuoAppApi.PlaybackRoute
+import com.earthpanda.hongguotv.model.SeriesType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 
 class HongGuoTvApplication : Application() {
     internal val container by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try { container.preloadCatalogScript() }
+            catch (problem: Exception) { Log.w("CatalogSource", "script preload failed: ${problem.javaClass.simpleName}") }
+        }
+    }
 }
 
 internal class AppContainer(application: Application) {
@@ -29,7 +49,18 @@ internal class AppContainer(application: Application) {
     private val progress = PlaybackProgressStore(database)
     private val demo = DemoContentGateway(progress)
     private val appApi = HongGuoAppApi(application)
-    private val catalog = HongGuoHomeCatalog()
+    private val xycvip = XycvipEpisodeSource(application)
+    // Catalogue probes must not hold the playback source's JavaScript runtime lock.
+    private val catalogRuntime = XycvipEpisodeSource(application)
+    private val xycvipCatalog = XycvipCatalogSource(catalogRuntime)
+    private val catalog = HongGuoHomeCatalog(xycvipCatalog, AppCatalogSource(appApi), AppRankSource(appApi), AppSearchSource(appApi))
+    suspend fun preloadCatalogScript() {
+        catalogRuntime.preload()
+        delay(2_000)
+        val page = withTimeout(12_000) { xycvipCatalog.category(SeriesType.SHORT, 1) }
+        if (page.series.isEmpty()) throw java.io.IOException("备用列表为空")
+        Log.i("CatalogSource", "startup check=xycvip count=${page.series.size}")
+    }
     private val currentService = SeriesEpisodeService.configured()
     private val primaryService = SeriesEpisodeService.from(BuildConfig.PRIMARY_EPISODE_SERVICE_URL)
     private val aston314Sources = aston314EpisodeSources(appApi)
@@ -37,7 +68,7 @@ internal class AppContainer(application: Application) {
         aston314Sources.first(),
         HongGuoAppEpisodeSource(appApi, PlaybackRoute.LVGUO),
         SeriesEpisodeService.from(BuildConfig.XYCVIP_EPISODE_SERVICE_URL)
-            ?.let { SeriesServiceEpisodeSource("xycvip", it) } ?: XycvipEpisodeSource(),
+            ?.let { SeriesServiceEpisodeSource("xycvip", it) } ?: xycvip,
         SkydeadpengWebEpisodeSource(catalog),
         primaryService?.let { SeriesServiceEpisodeSource("primary", it) },
         currentService?.let { SeriesServiceEpisodeSource("current", it) },
