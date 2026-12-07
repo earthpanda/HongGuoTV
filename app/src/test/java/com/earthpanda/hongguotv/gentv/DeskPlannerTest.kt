@@ -28,7 +28,6 @@ class DeskPlannerTest {
         assertEquals(11.5f / 80f, lead.progress!!, 1e-4f)
         assertTrue(layout.personal)
         assertEquals("今晚追什么", layout.title)
-        // GenTV's image queue drops overflow while a neighbouring tile decodes: six covers at most.
         assertTrue(layout.tiles.count { it.art != null } <= DeskPlanner.GRID_IMAGES)
         // Second history entry becomes the 接着看 list.
         assertEquals(listOf("接着看"), layout.tiles.filter { it.actionId == "resume:8" }.map { it.group })
@@ -41,7 +40,7 @@ class DeskPlannerTest {
         assertEquals("shuffle", layout.tiles[1].actionId)
         assertTrue(layout.tiles[2].art is DeskArt.Feature)
         assertEquals(9, layout.tiles.size)
-        assertEquals(listOf("真人剧热播", "真人剧热播", "真人剧热播", "热播榜", "热播榜", "热播榜"), layout.tiles.drop(3).map { it.group })
+        assertEquals(listOf("热播榜", "热播榜", "热播榜", "真人剧热播", "真人剧热播", "真人剧热播"), layout.tiles.drop(3).map { it.group })
         assertEquals(DeskPlanner.GRID_IMAGES, layout.tiles.count { it.art != null })
         // The feature card is another board's own NO.1.
         assertEquals("漫剧热播 NO.1", (layout.tiles[2].art as DeskArt.Feature).label)
@@ -59,8 +58,8 @@ class DeskPlannerTest {
     @Test fun everyListStartsAtNumberOne() {
         val layout = DeskPlanner.grid(noHistory, hour = 9)!!
         val chart = layout.tiles.filter { it.group == "热播榜" }
-        assertTrue(chart.all { it.art == null })
-        assertEquals(listOf("NO.1 · 900万热度", "NO.2 · 899万热度", "NO.3 · 898万热度"), chart.map { it.subtitle })
+        assertEquals(listOf(1, 2, 3), chart.map { (it.art as DeskArt.Ranked).rank })
+        assertEquals(listOf("900万热度", "899万热度", "898万热度"), chart.map { it.subtitle })
         val genreRanks = layout.tiles.filter { it.id.startsWith("genre-") }.map { (it.art as DeskArt.Ranked).rank }
         assertEquals(listOf(1, 2, 3), genreRanks)
     }

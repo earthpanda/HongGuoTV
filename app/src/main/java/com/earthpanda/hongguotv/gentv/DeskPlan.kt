@@ -91,8 +91,11 @@ internal sealed interface DeskAction {
 internal object DeskPlanner {
     const val GRID_LIMIT = 9
     const val ROW_LIMIT = 6
-    /** Covers in a full grid: lead, shuffle, feature and one list of three. Eight would still fit the host queue. */
-    const val GRID_IMAGES = 6
+    /**
+     * Covers in a full grid. GenTV decodes on two threads with eight queue slots and drops overflow, so when a tile
+     * the viewer just left still holds both threads, the ninth (the last list row) can come up empty.
+     */
+    const val GRID_IMAGES = 9
 
     /**
      * Every list shows its board's real top three, so each one reads from NO.1 down. A hot #1 lead may repeat as
@@ -143,7 +146,17 @@ internal object DeskPlanner {
         // Slot 3 must be filled before lists start, otherwise the host would promote a list row into it.
         if (tiles.size < 3) return DeskLayout("media_grid", greeting(hour), tiles, history.isNotEmpty())
 
-        // The list with covers sits beside the cards; the text chart closes the row on the right.
+        // 热播榜 first: the board everyone knows, numbered from NO.1 on its own covers.
+        chart.forEach { series ->
+            tiles += DeskTile(
+                id = "chart-${series.id}",
+                title = shortTitle(series.title),
+                subtitle = series.heat?.trim()?.takeIf(String::isNotEmpty) ?: heatLine(series),
+                art = series.coverUrl?.let { DeskArt.Ranked(it, rankOf(series, chart)) },
+                actionId = DeskAction.series(series.id),
+                group = "热播榜",
+            )
+        }
         moreHistory.forEach { entry ->
             tiles += DeskTile(
                 id = "resume-${entry.series.id}",
@@ -166,18 +179,6 @@ internal object DeskPlanner {
                     group = label,
                 )
             }
-        }
-        // The chart is typographic: GenTV drops images past its queue while a neighbouring tile is still decoding,
-        // so the grid keeps to [GRID_IMAGES] covers and never shows an empty thumbnail.
-        chart.forEach { series ->
-            tiles += DeskTile(
-                id = "chart-${series.id}",
-                title = shortTitle(series.title),
-                subtitle = listOfNotNull("NO.${rankOf(series, chart)}", series.heat?.trim()?.takeIf(String::isNotEmpty))
-                    .joinToString(" · "),
-                actionId = DeskAction.series(series.id),
-                group = "热播榜",
-            )
         }
         return DeskLayout("media_grid", greeting(hour), tiles.take(GRID_LIMIT), history.isNotEmpty())
     }

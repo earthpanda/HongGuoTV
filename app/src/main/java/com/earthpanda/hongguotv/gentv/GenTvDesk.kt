@@ -286,7 +286,7 @@ internal class GenTvDesk(private val app: HongGuoTvApplication) {
         private const val TAG = "GenTvDesk"
         private const val KEY_HAS_HISTORY = "has_history"
         private const val KEY_USED_AT = "used_at"
-        private const val DESIGN_VERSION = 10
+        private const val DESIGN_VERSION = 11
         private const val STALE_MS = 10 * 60_000L
         private const val MIN_INTERVAL_MS = 5_000L
         private const val MAX_POSTER_BYTES = 2L * 1024 * 1024
