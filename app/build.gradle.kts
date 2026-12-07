@@ -25,7 +25,7 @@ require(xycvipEpisodeServiceUrl.none { it.isISOControl() || it == '"' || it == '
     "xycvipEpisodeServiceUrl must be a URL"
 }
 
-val dualPipeline = providers.gradleProperty("dualPipeline").map(String::toBooleanStrict).orElse(false).get()
+val dualPipeline = providers.gradleProperty("dualPipeline").map(String::toBooleanStrict).orNull
 fun pipelineMillis(name: String, default: Int, range: IntRange): Int =
     providers.gradleProperty(name).map(String::toInt).orElse(default).get().also {
         require(it in range) { "$name must be in $range milliseconds" }
@@ -45,7 +45,8 @@ android {
         buildConfigField("String", "EPISODE_SERVICE_URL", "\"$episodeServiceUrl\"")
         buildConfigField("String", "PRIMARY_EPISODE_SERVICE_URL", "\"$primaryEpisodeServiceUrl\"")
         buildConfigField("String", "XYCVIP_EPISODE_SERVICE_URL", "\"$xycvipEpisodeServiceUrl\"")
-        buildConfigField("boolean", "DUAL_PIPELINE_ENABLED", dualPipeline.toString())
+        buildConfigField("boolean", "DUAL_PIPELINE_ENABLED", (dualPipeline == true).toString())
+        buildConfigField("boolean", "DUAL_PIPELINE_DEFAULT_ON_A3", (dualPipeline == null).toString())
         buildConfigField("int", "DUAL_PIPELINE_PREPARE_MS", pipelineMillis("dualPipelinePrepareMs", 5_000, 500..15_000).toString())
         buildConfigField("int", "DUAL_PIPELINE_HOLD_MS", pipelineMillis("dualPipelineHoldMs", 8_000, 500..30_000).toString())
         buildConfigField("int", "DUAL_PIPELINE_BUFFER_MS", pipelineMillis("dualPipelineBufferMs", 1_500, 500..12_000).toString())

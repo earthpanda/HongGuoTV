@@ -30,9 +30,9 @@ interface ContentGateway {
     suspend fun seriesAuthorWorks(detail: SeriesDetail): List<SeriesSummary> = emptyList()
     suspend fun episodePlayback(seriesId: String, episodeId: String): List<String>
     val preferredEpisodeSourceId: String? get() = null
-    fun confirmEpisodeSource(sourceId: String) = Unit
     suspend fun episodePlaybackSource(
         seriesId: String, episodeId: String, previousSource: ResolvedEpisodeSource? = null,
+        prefetch: Boolean = false,
     ): ResolvedEpisodeSource? =
         if (previousSource == null) {
             episodePlayback(seriesId, episodeId).takeIf { it.isNotEmpty() }

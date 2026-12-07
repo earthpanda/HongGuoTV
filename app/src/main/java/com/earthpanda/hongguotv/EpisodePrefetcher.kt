@@ -34,7 +34,7 @@ internal data class ResolvedSources(
     fun isRecent() = SystemClock.elapsedRealtime() - resolvedAtMs < RECENT_PLAYBACK_SOURCE_MS
 
     fun matchesPreference(preferredSourceId: String?) =
-        source == null || source.firstSourceId == preferredSourceId
+        source == null || source.sourceId == preferredSourceId
 }
 
 /** Schedules and owns adjacent media until the player takes it. Main thread only. */
@@ -58,6 +58,9 @@ internal class EpisodePrefetcher(
     fun offer(candidate: PlaybackWarmup) {
         warmups.put(candidate.itemId, candidate)?.close()
     }
+
+    fun peek(itemId: String): PlaybackWarmup? = warmups[itemId]
+        ?.takeIf { it.isRecent() && it.matchesPreference(preferredSourceId()) }
 
     // The player takes over the bridge before cancelling the remaining prefetch work.
     fun take(itemId: String): PlaybackWarmup? {
@@ -97,11 +100,13 @@ internal class EpisodePrefetcher(
         job = lifecycle.coroutineScope.launch {
             lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
             if (!isForeground()) return@launch
-            for ((offset, item) in neighbors.withIndex()) {
+            for (item in neighbors) {
                 val candidate = createWarmup(item) ?: continue
                 offer(candidate)
                 candidate.warm(item.video?.durationMs ?: 0L)
-                if (offset == 0) launch { prepareStandby(item, candidate) }
+                if (item.id == items.getOrNull(index + 1)?.id && candidate.warmed) {
+                    launch { prepareStandby(item, candidate) }
+                }
             }
         }
     }

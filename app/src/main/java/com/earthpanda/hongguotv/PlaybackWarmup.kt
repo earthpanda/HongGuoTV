@@ -64,7 +64,7 @@ internal object EpisodeStartupWarmup {
                 withContext(Dispatchers.IO) {
                     val (urls, source) = withTimeoutOrNull(4_000L) {
                         val directUrls = video.playUrls.filter(String::isNotBlank).distinct()
-                        val source = if (directUrls.isEmpty()) repository.resolveEpisode(video) else null
+                        val source = if (directUrls.isEmpty()) repository.resolveEpisode(video, prefetch = true) else null
                         MediaRouteSelector().order(source?.urls ?: directUrls) to source
                     } ?: return@withContext
                     val url = urls.firstOrNull()?.takeIf { it.toHttpUrlOrNull() != null } ?: return@withContext
@@ -139,7 +139,7 @@ internal class PlaybackWarmup(
 ) : Closeable {
     fun isRecent() = SystemClock.elapsedRealtime() - resolvedAtMs < RECENT_PLAYBACK_SOURCE_MS
     fun matchesPreference(preferredSourceId: String?) =
-        source == null || source.firstSourceId == preferredSourceId
+        source == null || source.sourceId == preferredSourceId
 
     @Volatile var warmed: Boolean = false
         private set

@@ -43,6 +43,7 @@ import com.ai.playback.SeekMode
 import com.earthpanda.hongguotv.databinding.ActivityTvPlayerBinding
 import com.earthpanda.hongguotv.data.SeriesPlaybackUnavailable
 import com.earthpanda.hongguotv.data.ResolvedEpisodeSource
+import com.earthpanda.hongguotv.data.MAX_EPISODE_SOURCE_FAILURES
 import com.earthpanda.hongguotv.databinding.ItemCommentBinding
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Deferred
@@ -292,7 +293,7 @@ internal class TvPlayer(
         lifecycle = lifecycle,
         isForeground = { playbackForeground },
         preferredSourceId = { playbackData.preferredEpisodeSourceId },
-        resolve = { resolveSources(it).preferQuality(preferredQuality) },
+        resolve = { resolveSources(it, prefetch = true).preferQuality(preferredQuality) },
         prepareStandby = ::prepareStandby,
         discardStandby = pipeline::discard,
     )
@@ -480,7 +481,7 @@ internal class TvPlayer(
         replacedProxies.clear()
     }
 
-    private fun startItem(sourceOverride: ResolvedSources? = null) {
+    private fun startItem(sourceOverride: ResolvedSources? = null, fromEndOfStream: Boolean = false) {
         val item = items.getOrNull(itemIndex) ?: return
         if (!playbackForeground) {
             needsStart = true
@@ -504,7 +505,7 @@ internal class TvPlayer(
             }
         }
         val wasWarmed = nextCandidate?.warmed == true
-        saveProgress()
+        saveProgress(completed = fromEndOfStream || snapshot.phase == PlaybackPhase.ENDED)
         val previousItem = activeItem
         val seriesId = item.series?.id ?: item.video?.seriesId
         val sameSeries = seriesId != null && seriesId == (previousItem?.series?.id ?: previousItem?.video?.seriesId)
@@ -524,6 +525,7 @@ internal class TvPlayer(
         val preparedPlayer = pipeline.promote(
             nextCandidate.takeIf { suspendedPosition == null && !suspendedPaused },
             previousPlayer,
+            playbackPreferences.speed.toDouble(),
         )
         if (preparedPlayer != null) {
             player = preparedPlayer
@@ -536,7 +538,7 @@ internal class TvPlayer(
         episodePrefetcher.cancel()
         val preparedBridge = nextCandidate?.bridge
         var preparedBridgeUsed = preparedPlayer != null
-        speedApplied = false
+        speedApplied = preparedPlayer != null
         // loadNetwork queues the replacement asynchronously. Keep the previous
         // sources reachable until the native player reports the new state.
         proxy?.let(replacedProxies::add)
@@ -586,6 +588,7 @@ internal class TvPlayer(
                     ?: episodePrefetcher.sourcesFor(item.id, nextCandidate)
                 var sources = (preloadedSources ?: resolveSources(item)).preferQuality(quality)
                 check(item.liveRoom != null || sources.urls.isNotEmpty()) { "该分集暂不可播放" }
+                var sourceFailures = sources.source?.failedAttempts ?: 0
                 var refreshedSources = false
                 android.util.Log.i("LanternPlayback", "switch source elapsedMs=${SystemClock.elapsedRealtime() - startedAt} source=${sources.sourceId} candidates=${sources.urls.size} preloaded=${preloadedSources != null}")
                 var retries = 0
@@ -632,6 +635,24 @@ internal class TvPlayer(
                         it > 0L && (duration <= 0L || it < duration)
                     } else it > 1_000L && it < duration - 3_000L
                 } ?: 0L
+                created.setOnEndOfStreamListener {
+                    val next = items.getOrNull(itemIndex + 1)
+                    val candidate = next?.let { episodePrefetcher.peek(it.id) }
+                    if (generation == playbackGeneration && player === created &&
+                        !browsing && !item.live && playbackForeground && !handledEnd &&
+                        playbackPreferences.autoNext && queuedEpisodeIndex == null &&
+                        pendingSeekTarget == null && queuedSeekTarget == null && remoteSeek == null &&
+                        suspendedPosition == null && !suspendedPaused &&
+                        candidate != null &&
+                        ResolvedSources(candidate.urls, candidate.resolvedAtMs, candidate.source)
+                            .preferQuality(preferredQuality).urls.firstOrNull() == candidate.urls.firstOrNull() &&
+                        pipeline.canPromote(candidate, created, playbackPreferences.speed.toDouble())
+                    ) {
+                        handledEnd = true
+                        android.util.Log.i("LanternPlayback", "switch at end of stream before teardown completes")
+                        changeVideo(1, fromEndOfStream = true)
+                    }
+                }
                 val result = if (useStandby) CommandResult.Accepted
                     else loadSource(created, bridge, item.live, demoResource, initialPosition, playWhenReady)
                 val sourceId = sources.sourceId
@@ -643,7 +664,10 @@ internal class TvPlayer(
                         (browsing && (value.durationMs ?: 0L) <= RECOMMENDED_MIN_DURATION_MS)
                     ) return
                     sourceConfirmed = true
-                    playbackData.confirmEpisodeSource(sourceId)
+                    sourceFailures = 0
+                    sources = sources.copy(source = sources.source?.copy(failedAttempts = 0))
+                    activeSources = sources
+                    episodePrefetcher.rememberPlayedSource(item.id, sources, mediaUrl)
                     android.util.Log.i(
                         "EpisodeSource",
                         "item=${item.id} source=$sourceId result=first_frame elapsedMs=${frameAt - startedAt} durationMs=${value.durationMs}",
@@ -726,7 +750,7 @@ internal class TvPlayer(
                         searchingForPicture = false
                         if (!sameSeries) hidePlaybackNotice.run()
                         if (!item.live) mediaRoutes.recordStart(mediaUrl, SystemClock.elapsedRealtime() - attemptStartedAt)
-                        if (item.video?.seriesId != null) {
+                        if (item.video?.seriesId != null && sourceId == null) {
                             episodePrefetcher.rememberPlayedSource(item.id, sources, mediaUrl)
                         }
                     }
@@ -741,7 +765,8 @@ internal class TvPlayer(
                     }
                     if (!item.live && value.phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED) && !speedApplied) {
                         speedApplied = true
-                        created.setSpeed(playbackPreferences.speed.toDouble())
+                        val speed = playbackPreferences.speed.toDouble()
+                        if (value.speed != speed) created.setSpeed(speed)
                     }
                     val playing = value.phase == PlaybackPhase.PLAYING
                     binding.playIndicator.setImageResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play)
@@ -816,19 +841,6 @@ internal class TvPlayer(
                     episodePrefetcher.forget(item.id)
                 }
                 android.util.Log.w("LanternPlayback", "playback failed code=$code missingVideo=$missingVideo positionMs=$lastPosition retry=$retries")
-                if (!attemptPlayed && code == PlaybackErrorCode.SOURCE_IO && item.video?.seriesId != null &&
-                    preloadedSources != null && !refreshedSources
-                ) {
-                    refreshedSources = true
-                    val fresh = resolveSources(item).preferQuality(quality)
-                    if (fresh.urls.isNotEmpty() && (fresh.urls != sources.urls || retries > 0)) {
-                        sources = fresh
-                        retries = 0
-                        proxy?.close()
-                        proxy = null
-                        continue
-                    }
-                }
                 if (!attemptPlayed && canRetryStartup && code == PlaybackErrorCode.PIPELINE_FAILED) {
                     retriedStartup = true
                     episodePrefetcher.cancel()
@@ -868,31 +880,35 @@ internal class TvPlayer(
                     setControls(false)
                     continue
                 }
-                if (shortPreview) {
+                if (shortPreview && sourceId == null) {
                     retries = sources.urls.lastIndex
                 }
                 val sourceFailure = isMediaFailure(code) || missingVideo || shortPreview
-                val sourceExhausted = sourceFailure && sourceId != null && retries >= sources.urls.lastIndex
-                if (sourceExhausted) {
-                    android.util.Log.w("EpisodeSource", "item=${item.id} source=$sourceId result=media_failed code=$code missingVideo=$missingVideo shortPreview=$shortPreview")
-                    val next = resolveSources(item, previousSource = sources.source).preferQuality(quality)
-                    if (next.urls.isNotEmpty()) {
-                        sources = next
-                        retries = 0
+                val failedSource = sources.source?.takeIf { sourceFailure }
+                var refreshed = false
+                if (failedSource != null) {
+                    sourceFailures++
+                    android.util.Log.w("EpisodeSource", "item=${item.id} source=$sourceId result=media_failed consecutive=$sourceFailures/$MAX_EPISODE_SOURCE_FAILURES code=$code")
+                    val switchSource = sourceFailures >= MAX_EPISODE_SOURCE_FAILURES
+                    val refreshCachedSource = !attemptPlayed && code == PlaybackErrorCode.SOURCE_IO &&
+                        preloadedSources != null && !refreshedSources
+                    if (switchSource || refreshCachedSource || retries >= sources.urls.lastIndex) {
                         refreshedSources = true
+                        val next = resolveSources(item, previousSource = failedSource.copy(failedAttempts = sourceFailures))
+                            .preferQuality(quality)
+                        if (next.urls.isEmpty()) {
+                            unavailableMessage = if (searchingForPicture) getString(R.string.player_no_video_stream)
+                                else "该分集暂不可播放"
+                            break
+                        }
+                        val sameUrls = next.sourceId == sourceId && next.urls == sources.urls
+                        sources = next
+                        sourceFailures = next.source?.failedAttempts ?: 0
+                        refreshed = !sameUrls
                         outputFallback = false
-                        speedApplied = false
-                        proxy?.close()
-                        proxy = null
-                        restoreMs = lastPosition
-                        restored = false
-                        continue
                     }
-                    unavailableMessage = if (searchingForPicture) getString(R.string.player_no_video_stream)
-                        else "该分集暂不可播放"
-                    break
                 }
-                if (searchingForPicture && retries >= sources.urls.lastIndex) {
+                if (failedSource == null && searchingForPicture && retries >= sources.urls.lastIndex) {
                     unavailableMessage = getString(R.string.player_no_video_stream)
                     break
                 }
@@ -900,7 +916,7 @@ internal class TvPlayer(
                     unavailableMessage = binding.status.text.toString()
                     break
                 }
-                retries++
+                retries = if (refreshed) 0 else retries + 1
                 speedApplied = false
                 proxy?.close(); proxy = null
                 val release = retirePlayer(created)
@@ -1015,9 +1031,22 @@ internal class TvPlayer(
 
     private suspend fun prepareStandby(item: CardItem, candidate: PlaybackWarmup) {
         val current = player ?: return
-        if (!pipeline.canPrepare) return
+        if (browsing || !pipeline.canPrepare) return
         val resume = item.video?.let { playbackData.resumeProgress(it) }
-        if ((resume?.positionMs ?: 0L) <= 1_000L) pipeline.prepare(candidate, current)
+        if (resume != null && resume.positionMs > 1_000L && resume.positionMs < resume.durationMs - 3_000L) return
+        val state = current.state.first {
+            val remainingMs = (it.durationMs ?: 0L) - it.positionMs
+            it.phase == PlaybackPhase.PLAYING && it.bufferedPercent == 100 &&
+                remainingMs > 0L && remainingMs <= pipeline.prepareWindowMs * it.speed
+        }
+        if (player !== current || !playbackForeground || !playbackPreferences.autoNext ||
+            queuedEpisodeIndex != null || !candidate.isRecent() ||
+            !candidate.matchesPreference(playbackData.preferredEpisodeSourceId)
+        ) return
+        val speed = playbackPreferences.speed.toDouble()
+        if (state.speed != speed) return
+        android.util.Log.i("LanternPlayback", "standby prepare remainingMs=${state.durationMs!! - state.positionMs} speed=$speed")
+        pipeline.prepare(candidate, current, speed)
     }
 
     private fun isMediaFailure(code: PlaybackErrorCode?) = when (code) {
@@ -1028,6 +1057,7 @@ internal class TvPlayer(
 
     private suspend fun resolveSources(
         item: CardItem, previousSource: ResolvedEpisodeSource? = null,
+        prefetch: Boolean = false,
     ): ResolvedSources {
         val provided = if (previousSource == null) {
             (listOf(item.url) + item.video?.playUrls.orEmpty()).filter(String::isNotBlank).distinct()
@@ -1035,7 +1065,7 @@ internal class TvPlayer(
             emptyList()
         }
         val resolved = if (provided.isEmpty()) {
-            item.video?.let { playbackData.resolveEpisode(it, previousSource) }
+            item.video?.let { playbackData.resolveEpisode(it, previousSource, prefetch) }
         } else {
             null
         }
@@ -1208,7 +1238,7 @@ internal class TvPlayer(
         lastEpisodeKeyAt = now
     }
 
-    private fun changeVideo(delta: Int) {
+    private fun changeVideo(delta: Int, fromEndOfStream: Boolean = false) {
         clearQueuedEpisodeChange()
         if (browsing && onBrowse != null) {
             onBrowse.invoke(delta, false)
@@ -1228,7 +1258,7 @@ internal class TvPlayer(
         episodePrefetcher.preferDirection(delta)
         itemIndex = target
         playbackData.index = itemIndex
-        startItem()
+        startItem(fromEndOfStream = fromEndOfStream)
     }
     private fun setControls(visible: Boolean) {
         if (!visible && binding.bottomControls.hasFocus()) binding.root.requestFocus()
@@ -1579,11 +1609,11 @@ internal class TvPlayer(
             }
         }
     }
-    private fun saveProgress() {
+    private fun saveProgress(completed: Boolean = snapshot.phase == PlaybackPhase.ENDED) {
         val video = activeItem?.video ?: return
         if ((snapshot.mediaInfo?.videoStreamCount ?: 0) == 0) return
         val duration = snapshot.durationMs ?: video.durationMs
-        val position = if (snapshot.phase == PlaybackPhase.ENDED) duration else snapshot.positionMs
+        val position = if (completed) duration else snapshot.positionMs
         if (duration <= 0 || position <= 0) return
         lifecycleScope.launch { playbackData.saveProgress(video, position, duration) }
     }

@@ -2,6 +2,8 @@ package com.earthpanda.hongguotv
 
 import android.graphics.SurfaceTexture
 import android.media.MediaCodecList
+import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.view.TextureView
@@ -34,7 +36,8 @@ internal class DualPlaybackPipeline(
     private val config: Config = Config(),
 ) {
     data class Config(
-        val enabled: Boolean = BuildConfig.DUAL_PIPELINE_ENABLED,
+        val enabled: Boolean = BuildConfig.DUAL_PIPELINE_ENABLED ||
+            BuildConfig.DUAL_PIPELINE_DEFAULT_ON_A3 && Build.MODEL.equals("DBBOX-A3", ignoreCase = true),
         val prepareTimeoutMs: Long = BuildConfig.DUAL_PIPELINE_PREPARE_MS.toLong(),
         val readyLifetimeMs: Long = BuildConfig.DUAL_PIPELINE_HOLD_MS.toLong(),
         val bufferTargetMs: Int = BuildConfig.DUAL_PIPELINE_BUFFER_MS,
@@ -49,6 +52,15 @@ internal class DualPlaybackPipeline(
     private inner class Output(val view: TextureView) : TextureView.SurfaceTextureListener {
         val surface = MutableStateFlow<Surface?>(null)
         var player: AndroidPlayer? = null
+        var switchedAtMs: Long? = null
+        private var lastFrameTimestampNs = 0L
+        private var firstFrameAtMs: Long? = null
+
+        fun trackSwitch() {
+            switchedAtMs = SystemClock.elapsedRealtime()
+            lastFrameTimestampNs = view.surfaceTexture?.timestamp ?: 0L
+            firstFrameAtMs = null
+        }
 
         init {
             view.surfaceTextureListener = this
@@ -81,7 +93,21 @@ internal class DualPlaybackPipeline(
 
         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
         override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-            if (this === active) onActiveFrame()
+            if (this !== active) return
+            val switchedAt = switchedAtMs
+            if (switchedAt != null && texture.timestamp != lastFrameTimestampNs) {
+                lastFrameTimestampNs = texture.timestamp
+                val now = SystemClock.elapsedRealtime()
+                val firstFrameAt = firstFrameAtMs
+                if (firstFrameAt == null) {
+                    firstFrameAtMs = now
+                    Log.i("DualPlayback", "first texture update after switch elapsedMs=${now - switchedAt}")
+                } else {
+                    switchedAtMs = null
+                    Log.i("DualPlayback", "second texture update after switch intervalMs=${now - firstFrameAt}")
+                }
+            }
+            onActiveFrame()
         }
     }
 
@@ -104,6 +130,7 @@ internal class DualPlaybackPipeline(
     private val outputs get() = listOfNotNull(primary, secondary)
     val canPrepare get() = config.enabled && !disabled && !additionalPlayerInUse &&
         standby == null && primary.view.isHardwareAccelerated
+    val prepareWindowMs get() = minOf(config.prepareTimeoutMs, config.readyLifetimeMs)
 
     suspend fun awaitActiveOutput(): Boolean = withTimeoutOrNull(4_000) {
         while (retiring.isNotEmpty()) retiring.values.first().await()
@@ -138,7 +165,7 @@ internal class DualPlaybackPipeline(
         return done
     }
 
-    suspend fun prepare(candidate: PlaybackWarmup, current: AndroidPlayer): Boolean {
+    suspend fun prepare(candidate: PlaybackWarmup, current: AndroidPlayer, speed: Double): Boolean {
         if (!canPrepare) return false
         val decoder = current.state.value.takeIf { it.phase == PlaybackPhase.PLAYING }
             ?.let(::hardwareVideoDecoder) ?: return false
@@ -168,13 +195,23 @@ internal class DualPlaybackPipeline(
                     ) is CommandResult.Rejected
                 ) return@withTimeoutOrNull false
 
+                fun PlaybackSnapshot.canStart() = phase == PlaybackPhase.PAUSED &&
+                    bufferedPercent == 100 && (mediaInfo?.videoStreamCount ?: 0) > 0 &&
+                    hardwareVideoDecoder(this) != null
+
                 val state = player.state.first {
                     it.phase == PlaybackPhase.FAILED || it.phase == PlaybackPhase.RELEASING ||
-                        it.phase == PlaybackPhase.PAUSED && (it.mediaInfo?.videoStreamCount ?: 0) > 0 &&
-                        hardwareVideoDecoder(it) != null
+                        it.canStart()
                 }
-                next.ready = standby === next && state.phase == PlaybackPhase.PAUSED &&
-                    hardwareVideoDecoder(state) == decoder
+                if (!state.canStart() || hardwareVideoDecoder(state) != decoder) return@withTimeoutOrNull false
+                if (state.speed != speed) {
+                    if (player.setSpeed(speed) is CommandResult.Rejected) return@withTimeoutOrNull false
+                    player.state.first {
+                        it.phase == PlaybackPhase.FAILED || it.phase == PlaybackPhase.RELEASING ||
+                            it.canStart() && it.speed == speed
+                    }
+                }
+                next.ready = standby === next && player.state.value.let { it.canStart() && it.speed == speed }
                 if (next.ready) {
                     expiry = scope.launch {
                         delay(config.readyLifetimeMs)
@@ -186,16 +223,22 @@ internal class DualPlaybackPipeline(
                 if (!next.ready && standby === next) discard()
             }
         }
-        if (prepared != true) disable()
-        Log.i("DualPlayback", "standby ready=${prepared == true}")
+        if (prepared == false) disable()
+        Log.i("DualPlayback", "standby ready=${prepared == true} speed=$speed")
         return prepared == true
     }
 
-    fun promote(candidate: PlaybackWarmup?, current: AndroidPlayer?): AndroidPlayer? {
+    fun canPromote(candidate: PlaybackWarmup?, current: AndroidPlayer?, speed: Double): Boolean {
+        val next = standby ?: return false
+        val state = next.player.state.value
+        return candidate === next.candidate && current != null && current === active.player && next.ready &&
+            next.output.surface.value?.isValid == true && state.phase == PlaybackPhase.PAUSED &&
+            state.bufferedPercent == 100 && state.speed == speed
+    }
+
+    fun promote(candidate: PlaybackWarmup?, current: AndroidPlayer?, speed: Double): AndroidPlayer? {
         val next = standby ?: return null
-        if (candidate !== next.candidate || current == null || current !== active.player || !next.ready ||
-            next.output.surface.value?.isValid != true || next.player.state.value.phase != PlaybackPhase.PAUSED
-        ) {
+        if (current == null || !canPromote(candidate, current, speed)) {
             discard()
             return null
         }
@@ -210,11 +253,13 @@ internal class DualPlaybackPipeline(
         expiry?.cancel()
         expiry = null
         standby = null
+        active.switchedAtMs = null
         active.view.alpha = 0f
         active = next.output
+        active.trackSwitch()
         active.view.alpha = 1f
         retire(current, releasesAdditionalSlot = true)
-        Log.i("DualPlayback", "standby promoted")
+        Log.i("DualPlayback", "standby promoted speed=$speed")
         return next.player
     }
 

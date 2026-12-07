@@ -77,10 +77,8 @@ internal class PlaybackDataViewModel(
 
     val preferredEpisodeSourceId get() = api.preferredEpisodeSourceId
 
-    fun confirmEpisodeSource(sourceId: String) = api.confirmEpisodeSource(sourceId)
-
-    suspend fun resolveEpisode(video: ShortVideo, previousSource: ResolvedEpisodeSource? = null) =
-        seriesPlayback.resolveEpisode(video, previousSource)
+    suspend fun resolveEpisode(video: ShortVideo, previousSource: ResolvedEpisodeSource?, prefetch: Boolean) =
+        seriesPlayback.resolveEpisode(video, previousSource, prefetch)
 
     fun supportsEpisodeSocial(video: ShortVideo): Boolean = api.supportsEpisodeSocial(video)
 
