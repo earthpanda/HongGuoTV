@@ -8,10 +8,10 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 
 ## 构建
 
-需要 JDK 17、Android SDK 35、NDK `29.0.14206865` 和 PlaybackSDK 源码。默认读取相邻的 `../PlaybackSDK`，也可通过 `-PplaybackSdkDir=<SDK 源码路径>` 指定。本次使用的 SDK 提交为 `cb26894`。
+需要 JDK 17、Android SDK 36 和 NDK `29.0.14206865`。仓库包含构建所需的播放器 SDK。
 
 ```powershell
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon '-Pkotlin.compiler.execution.strategy=in-process'
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleRelease --no-daemon '-Pkotlin.compiler.execution.strategy=in-process'
 ```
 
 调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。应用 ID 为 `com.earthpanda.hongguotv`。
