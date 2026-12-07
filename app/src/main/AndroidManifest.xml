@@ -49,6 +49,13 @@
             </intent-filter>
         </service>
 
+        <!-- Desk art for GenTV; read access is granted per URI to the verified host only. -->
+        <provider
+            android:name=".gentv.DeskArtProvider"
+            android:authorities="${applicationId}.gentv"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <activity android:name=".TvPlayerActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".SeriesDetailActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".AuthorActivity" android:exported="false" android:screenOrientation="landscape" />

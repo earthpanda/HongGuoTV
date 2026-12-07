@@ -1,7 +1,10 @@
 package com.earthpanda.hongguotv
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import android.util.Log
+import com.earthpanda.hongguotv.gentv.GenTvDesk
 import com.earthpanda.hongguotv.contract.ContentGateway
 import com.earthpanda.hongguotv.data.DemoContentGateway
 import com.earthpanda.hongguotv.data.AppCatalogSource
@@ -34,9 +37,25 @@ import kotlinx.coroutines.withTimeout
 
 class HongGuoTvApplication : Application() {
     internal val container by lazy { AppContainer(this) }
+    internal val desk by lazy { GenTvDesk(this) }
 
     override fun onCreate() {
         super.onCreate()
+        // Leaving the app is when history changes matter: rebuild the GenTV desk before the viewer is back on Home.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var started = 0
+            override fun onActivityStarted(activity: Activity) {
+                if (started++ == 0) desk.markUsed()
+            }
+            override fun onActivityStopped(activity: Activity) {
+                if (--started == 0 && !activity.isChangingConfigurations) desk.refresh()
+            }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try { container.preloadCatalogScript() }
             catch (problem: Exception) { Log.w("CatalogSource", "script preload failed: ${problem.javaClass.simpleName}") }
