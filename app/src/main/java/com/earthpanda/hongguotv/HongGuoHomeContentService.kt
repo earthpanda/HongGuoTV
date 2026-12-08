@@ -2,68 +2,83 @@ package com.earthpanda.hongguotv
 
 import android.app.Service
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
-import org.json.JSONArray
-import org.json.JSONObject
+import android.util.Log
+import com.earthpanda.hongguotv.homecontent.HomeDesk
+import java.security.MessageDigest
 
-internal enum class HomeShortcut(val id: String, val title: Int) {
-    RECOMMEND("recommend", R.string.home_shortcut_recommend),
-    HISTORY("history", R.string.home_shortcut_history),
-    SHORT_DRAMA("short-drama", R.string.home_shortcut_short_drama);
-
-    companion object {
-        const val ACTION_EXTRA = "com.gentv.tv.home.ACTION_ID"
-    }
-}
-
-/** Viewing history stays inside the app. */
 class HongGuoHomeContentService : Service() {
     private val launcher by lazy { ComponentName(this, LanternActivity::class.java) }
+    private val desk by lazy { (application as HongGuoTvApplication).desk }
     private val messenger = Messenger(Handler(Looper.getMainLooper(), ::reply))
 
     override fun onBind(intent: Intent) = messenger.binder
 
     private fun reply(request: Message): Boolean {
         val caller = request.replyTo ?: return true
-        if (request.what != 1 ||
-            packageManager.getPackagesForUid(request.sendingUid)?.contains("com.gentv.tv") != true ||
+        if (request.what != REQUEST ||
+            packageManager.getPackagesForUid(request.sendingUid)?.contains(HomeDesk.HOST_PACKAGE) != true ||
             request.data.getInt("protocolMajor") != 1 ||
             request.data.getString("component")?.let(ComponentName::unflattenFromString) != launcher
         ) return true
 
-        val items = JSONArray()
-        for (shortcut in HomeShortcut.entries) {
-            items.put(
-                JSONObject()
-                    .put("id", shortcut.id)
-                    .put("title", getString(shortcut.title))
-                    .put("activity", launcher.flattenToShortString())
-                    .put("actionId", shortcut.id),
-            )
-        }
-        val snapshot = JSONObject()
-            .put("protocolMajor", 1)
-            .put("snapshotId", "hongguo-shortcuts-v1")
-            .put("template", "media_row")
-            .put("title", getString(R.string.app_name))
-            .put("privacy", "public")
-            .put("ttlSeconds", 300)
-            .put("items", items)
-
+        val grid = request.data.getBoolean("mediaGrid")
+        val built = desk.stored(grid)
+        val snapshot = built?.takeIf { !it.personal || hostSignerTrusted() } ?: desk.starter()
         try {
-            caller.send(Message.obtain(null, 2).apply {
+            HomeDesk.grant(this, snapshot.uris)
+            caller.send(Message.obtain(null, SNAPSHOT).apply {
                 arg1 = request.arg1
-                data = Bundle().apply { putString("snapshot", snapshot.toString()) }
+                data = Bundle().apply { putString("snapshot", snapshot.json) }
             })
         } catch (_: RemoteException) {
-            // The caller may have already left the focused row.
+        } catch (problem: SecurityException) {
+            Log.w("HomeDesk", "could not grant desk art: ${problem.message}")
         }
+        if (built == null) desk.refresh() else desk.refreshIfStale()
         return true
+    }
+
+    private fun hostSignerTrusted(): Boolean {
+        val digest = signerDigest(HomeDesk.HOST_PACKAGE) ?: return false
+        val prefs = getSharedPreferences("home_content_desk", Context.MODE_PRIVATE)
+        val pinned = prefs.getString(KEY_HOST_SIGNER, null)
+        if (pinned == null) {
+            prefs.edit().putString(KEY_HOST_SIGNER, digest).apply()
+            return true
+        }
+        if (pinned != digest) Log.w("HomeDesk", "host signer changed; desk shows public content only")
+        return pinned == digest
+    }
+
+    private fun signerDigest(packageName: String): String? = try {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+                ?.takeUnless { it.hasMultipleSigners() }?.signingCertificateHistory?.lastOrNull()?.let(::listOf)
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures?.toList()
+                ?.takeIf { it.size == 1 }
+        }
+        signatures?.single()?.toByteArray()?.let { bytes ->
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    private companion object {
+        const val REQUEST = 1
+        const val SNAPSHOT = 2
+        const val KEY_HOST_SIGNER = "host_signer"
     }
 }

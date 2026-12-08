@@ -27,6 +27,7 @@ import com.earthpanda.hongguotv.data.ContinueWatchingEntry
 import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.databinding.ActivityLanternBinding
 import com.earthpanda.hongguotv.databinding.ItemAccountVideoBinding
+import com.earthpanda.hongguotv.homecontent.DeskAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -277,6 +278,7 @@ class LanternActivity : DesignPointsActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && launchDeskDestination(intent)) return
         lastSearchKeyword = savedInstanceState?.getString(SearchActivity.EXTRA_KEYWORD).orEmpty()
         binding = ActivityLanternBinding.inflate(layoutInflater)
         binding.search.isVisible = searchEnabled
@@ -377,7 +379,7 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     override fun onDestroy() {
-        recommendation.release()
+        if (::recommendation.isInitialized) recommendation.release()
         super.onDestroy()
     }
 
@@ -402,15 +404,31 @@ class LanternActivity : DesignPointsActivity() {
         intent.removeExtra("open_tab")
     }
 
+    private fun launchDeskDestination(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        val destination = deskDestination(DeskAction.parse(intent.getStringExtra(DeskAction.EXTRA))) ?: return false
+        startActivity(destination)
+        finish()
+        return true
+    }
+
+    private fun deskDestination(action: DeskAction?): Intent? = when (action) {
+        is DeskAction.Resume -> TvPlayerActivity.seriesIntent(this, action.seriesId)
+        is DeskAction.Series -> SeriesDetailActivity.intent(this, action.seriesId)
+        else -> null
+    }
+
     private fun handleHomeShortcut(intent: Intent): Boolean {
         if (intent.action != Intent.ACTION_VIEW) return false
-        val actionId = intent.getStringExtra(HomeShortcut.ACTION_EXTRA)
-        intent.removeExtra(HomeShortcut.ACTION_EXTRA)
-        when (HomeShortcut.entries.firstOrNull { it.id == actionId }) {
-            HomeShortcut.RECOMMEND -> openShortcutFeed(Section.RECOMMEND)
-            HomeShortcut.SHORT_DRAMA -> openShortcutFeed(Section.SHORT)
-            HomeShortcut.HISTORY -> openLatestHistory()
-            null -> return false
+        val action = DeskAction.parse(intent.getStringExtra(DeskAction.EXTRA)) ?: return false
+        intent.removeExtra(DeskAction.EXTRA)
+        deskDestination(action)?.let { startActivity(it); return true }
+        when (action) {
+            DeskAction.Shuffle -> openShortcutFeed(Section.RECOMMEND)
+            DeskAction.ShortDrama -> openShortcutFeed(Section.SHORT)
+            DeskAction.Ranking -> openShortcutFeed(rankingSection)
+            DeskAction.LatestHistory -> openLatestHistory()
+            is DeskAction.Resume, is DeskAction.Series -> Unit
         }
         return true
     }

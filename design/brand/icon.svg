@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF6B6B"/><stop offset="0.5" stop-color="#F5303F"/><stop offset="1" stop-color="#D40F33"/></linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="0.55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="3.2"/>
+      <feOffset dy="3.4" result="b"/>
+      <feFlood flood-color="#6A0014" flood-opacity="0.42"/><feComposite in2="b" operator="in" result="s"/>
+      <feMerge><feMergeNode in="s"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs>
+  <rect width="108" height="108" fill="url(#bg)"/>
+  <rect width="108" height="108" fill="url(#sheen)"/>
+  <g transform="translate(54.0,53.5) scale(1.12) translate(-54.0,-53.5)"><g filter="url(#soft)" fill="#FFFFFF"><path fill-rule="evenodd" d="M35.5,60.5a18.5,18.5 0 1,0 37,0a18.5,18.5 0 1,0 -37,0ZM48.12,54.40Q48.12,52.00 50.21,53.19L60.99,59.31Q63.08,60.50 60.99,61.69L50.21,67.81Q48.12,69.00 48.12,66.60Z"/><path d="M54.6,42.6L56.2,36.4" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M56.2,37.2C58.6,30.4 64.6,27 71.6,28.4C69.2,35.2 63.2,38.8 56.2,37.2Z"/></g></g>
+</svg>
