@@ -71,7 +71,7 @@ class LanternActivity : DesignPointsActivity() {
         })[HomeViewModel::class.java]
     }
     private var section = Section.SHORT
-    private var librarySection = Section.HISTORY
+    private var mineSection = Section.HISTORY
     private var rankingSection = Section.RANKING
     private var tabLoadJob: Job? = null
     private var historyShortcutJob: Job? = null
@@ -129,7 +129,7 @@ class LanternActivity : DesignPointsActivity() {
                 navigationImagePause.onKeyEvent(event, grid)
             }
             if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
-                section.isLibrary && binding.mine.hasFocus()
+                section.isMine && binding.mine.hasFocus()
             ) {
                 if (event.repeatCount > 0 || tabForSection(section).requestFocus()) return true
             }
@@ -249,6 +249,7 @@ class LanternActivity : DesignPointsActivity() {
             Section.SEARCH -> binding.search
             Section.FAVORITES -> binding.favorites
             Section.HISTORY -> binding.history
+            Section.SETTINGS -> binding.settings
         }
     private fun playCard(index: Int) {
         val page = homeViewModel.state.value
@@ -342,19 +343,19 @@ class LanternActivity : DesignPointsActivity() {
         }
         binding.search.setOnClickListener { showSearch() }
         binding.catalogRetry.setOnClickListener { homeViewModel.retryEmptyFeed() }
-        binding.mine.setOnClickListener { selectLibrary() }
-        binding.checkUpdate.nextFocusUpId = binding.mine.id
+        binding.mine.setOnClickListener { selectMine() }
+        binding.currentVersion.text = getString(R.string.library_current_version, BuildConfig.VERSION_NAME)
         binding.checkUpdate.setOnClickListener { AppUpdater.checkAndPrompt(this, lifecycleScope, AppUpdateSettings.REPOSITORY) }
-        listOf(Section.HISTORY, Section.FAVORITES).forEach { target ->
+        listOf(Section.HISTORY, Section.FAVORITES, Section.SETTINGS).forEach { target ->
             val tab = tabForSection(target)
             tab.nextFocusUpId = binding.mine.id
-            tab.setOnClickListener { selectLibraryTab(target) }
+            tab.setOnClickListener { selectMineTab(target) }
             tab.setOnFocusChangeListener { _, focused ->
-                if (focused) selectLibraryTab(target)
+                if (focused) selectMineTab(target)
             }
         }
         binding.realDrama.requestFocus()
-        binding.mine.setOnFocusChangeListener { _, focused -> if (focused) selectLibrary() }
+        binding.mine.setOnFocusChangeListener { _, focused -> if (focused) selectMine() }
         renderTabSelection()
         handleHomeShortcut(intent)
         if (tabLoadJob == null) load()
@@ -401,7 +402,7 @@ class LanternActivity : DesignPointsActivity() {
             "ai" -> binding.aiDrama.requestFocus()
             "ranking" -> { selectFeed(rankingSection); binding.ranking.requestFocus() }
             "search" -> showSearch()
-            "mine" -> { selectLibrary(); binding.mine.requestFocus() }
+            "mine" -> { selectMine(); binding.mine.requestFocus() }
             "recommend" -> { selectFeed(Section.RECOMMEND); binding.recommend.requestFocus() }
         }
         intent.removeExtra("open_tab")
@@ -491,18 +492,18 @@ class LanternActivity : DesignPointsActivity() {
         scheduleTabLoad()
     }
 
-    private fun selectLibrary() {
-        if (section.isLibrary) return
-        section = librarySection
+    private fun selectMine() {
+        if (section.isMine) return
+        section = mineSection
         scheduleTabLoad()
     }
 
-    private fun selectLibraryTab(target: Section) {
-        if (!section.isLibrary || section == target) return
+    private fun selectMineTab(target: Section) {
+        if (!section.isMine || section == target) return
         section = target
-        librarySection = target
+        mineSection = target
         load()
-        binding.list.setSelectedPosition(0)
+        if (target.isLibrary) binding.list.setSelectedPosition(0)
     }
 
     private fun showSearch() {
@@ -527,6 +528,7 @@ class LanternActivity : DesignPointsActivity() {
         }
         navigationImagePause.release()
         binding.libraryTabs.isVisible = false
+        binding.settingsPanel.isVisible = false
         binding.libraryEmpty.isVisible = false
         binding.catalogEmpty.isVisible = false
         binding.catalogRetry.isVisible = false
@@ -545,7 +547,7 @@ class LanternActivity : DesignPointsActivity() {
         binding.ranking.isSelected = section.isRanking
         binding.rankingBoards.root.isVisible = section.isRanking
         rankingTabs.forEach { (target, tab) -> tab.isSelected = section == target }
-        binding.mine.isSelected = section.isLibrary
+        binding.mine.isSelected = section.isMine
     }
 
     private fun showRecommendationControls(visible: Boolean) {
@@ -557,13 +559,24 @@ class LanternActivity : DesignPointsActivity() {
     }
 
     private fun load() {
-        binding.libraryTabs.isVisible = section.isLibrary
+        binding.libraryTabs.isVisible = section.isMine
         binding.favorites.isSelected = section == Section.FAVORITES
         binding.history.isSelected = section == Section.HISTORY
+        binding.settings.isSelected = section == Section.SETTINGS
+        binding.settingsPanel.isVisible = section == Section.SETTINGS
         binding.libraryEmpty.isVisible = false
         binding.catalogEmpty.isVisible = false
         binding.catalogRetry.isVisible = false
         nextAutoLoadMs = 0
+        if (section == Section.SETTINGS) {
+            homeViewModel.suspendPageLoading()
+            activeGrid.stopScroll()
+            activeGrid.cancelContentGridKey()
+            activeGrid.visibility = View.INVISIBLE
+            navigationImagePause.release()
+            loadingIndicator.setLoading(false)
+            return
+        }
         if (section == Section.RECOMMEND) {
             binding.recommendationHost.isVisible = true
             showRecommendationControls(false)
@@ -659,7 +672,7 @@ class LanternActivity : DesignPointsActivity() {
             Section.SHORT, Section.COMIC, Section.AI,
             Section.RANKING, Section.RANKING_REAL, Section.RANKING_COMIC, Section.RANKING_AI ->
                 (activeGrid.adapter as HomeRowAdapter).submit(page.cards)
-            Section.SEARCH -> Unit
+            Section.SEARCH, Section.SETTINGS -> Unit
         }
         val status = when {
             section.isLibrary -> ""

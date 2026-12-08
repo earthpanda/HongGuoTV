@@ -84,6 +84,8 @@
     <string name="player_comment_likes">%1$d 赞</string>
     <string name="library_history">接着看</string>
     <string name="library_favorite">收藏</string>
+    <string name="library_settings">设置</string>
+    <string name="library_current_version">当前版本 %1$s</string>
     <string name="library_unfavorite">取消收藏</string>
     <string name="library_favorite_error">暂时无法读取或更新收藏，请重试</string>
     <string name="library_history_error">暂时无法读取或更新观看记录，请重试</string>

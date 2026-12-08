@@ -31,12 +31,13 @@ internal enum class HomeSection(val type: SeriesType? = null, val board: Ranking
     RECOMMEND, SHORT(SeriesType.SHORT), COMIC(SeriesType.COMIC), AI(SeriesType.AI),
     RANKING(board = RankingBoard.HOT), RANKING_REAL(board = RankingBoard.REAL),
     RANKING_COMIC(board = RankingBoard.COMIC), RANKING_AI(board = RankingBoard.AI),
-    SEARCH, FAVORITES, HISTORY;
+    SEARCH, FAVORITES, HISTORY, SETTINGS;
 
     val isBrowseFeed get() = this == RECOMMEND || usesCatalogGrid
     val usesCatalogGrid get() = type != null || isRanking
 
     val isLibrary get() = this == FAVORITES || this == HISTORY
+    val isMine get() = isLibrary || this == SETTINGS
     val isRanking get() = board != null
     val columns get() = VIDEO_GRID_COLUMNS
 }
@@ -288,5 +289,6 @@ internal class HomeViewModel(
             Result(response.series.map(::cardForSeries), hasMore, response.cursor, response.searchId, response.backtrace)
         }
         HomeSection.FAVORITES, HomeSection.HISTORY -> error("本机片单直接从本机存储加载")
+        HomeSection.SETTINGS -> error("设置无需加载片单")
     }
 }
