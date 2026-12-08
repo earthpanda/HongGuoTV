@@ -11,10 +11,6 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
-    <queries>
-        <package android:name="com.gentv.tv" />
-    </queries>
-
     <application
         android:name=".HongGuoTvApplication"
         android:allowBackup="false"
@@ -52,8 +48,7 @@
         <provider
             android:name=".homecontent.DeskArtProvider"
             android:authorities="${applicationId}.homecontent"
-            android:exported="false"
-            android:grantUriPermissions="true" />
+            android:exported="true" />
 
         <activity android:name=".TvPlayerActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".SeriesDetailActivity" android:exported="false" android:screenOrientation="landscape" />

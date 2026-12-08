@@ -2,7 +2,6 @@ package com.earthpanda.hongguotv.homecontent
 
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
@@ -90,8 +89,7 @@ internal class HomeDesk(private val app: HongGuoTvApplication) {
 
     private suspend fun build() {
         val started = SystemClock.elapsedRealtime()
-        val container = app.container
-        val history = try { container.library.continueWatching().take(4) } catch (e: Exception) {
+        val history = try { app.container.library.continueWatching().take(4) } catch (e: Exception) {
             if (e is CancellationException) throw e
             emptyList()
         }
@@ -108,13 +106,13 @@ internal class HomeDesk(private val app: HongGuoTvApplication) {
             .mapNotNull { (grid, layout) -> layout?.let { grid to render(it) } }
             .toMap()
         if (stored.isEmpty()) {
-            Log.w(TAG, "desk build produced nothing (history=${history.size}, hot=${boards[0].size})")
+            Log.w(TAG, "desk build produced nothing (hot=${boards[0].size})")
             return
         }
         stored.forEach { (grid, value) -> writeStored(grid, value) }
         memory = stored
         cleanUp(stored.values.flatMap(Stored::uris).map { it.substringAfterLast('/') }.toSet())
-        Log.i(TAG, "desk built in ${SystemClock.elapsedRealtime() - started} ms: history=${history.size} hot=${boards[0].size}")
+        Log.i(TAG, "desk built in ${SystemClock.elapsedRealtime() - started} ms: hot=${boards[0].size}")
     }
 
     private suspend fun board(board: RankingBoard): List<SeriesSummary> = try {
@@ -271,7 +269,6 @@ internal class HomeDesk(private val app: HongGuoTvApplication) {
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     companion object {
-        const val HOST_PACKAGE = "com.gentv.tv"
         private const val TAG = "HomeDesk"
         private const val KEY_HAS_HISTORY = "has_history"
         private const val KEY_USED_AT = "used_at"
@@ -281,11 +278,5 @@ internal class HomeDesk(private val app: HongGuoTvApplication) {
         private const val MAX_POSTER_BYTES = 2L * 1024 * 1024
         /** The same cover is served from rotating CDN shards (p3-, p6-, …); key art by everything after the host. */
         private val coverKey = Regex("https://[^/]+")
-
-        fun grant(context: Context, uris: List<String>) {
-            uris.forEach { uri ->
-                context.grantUriPermission(HOST_PACKAGE, android.net.Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-        }
     }
 }

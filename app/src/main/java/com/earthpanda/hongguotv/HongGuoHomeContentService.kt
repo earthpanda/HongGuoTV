@@ -4,8 +4,6 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,71 +12,45 @@ import android.os.Messenger
 import android.os.RemoteException
 import android.util.Log
 import com.earthpanda.hongguotv.homecontent.HomeDesk
-import java.security.MessageDigest
 
 class HongGuoHomeContentService : Service() {
     private val launcher by lazy { ComponentName(this, LanternActivity::class.java) }
     private val desk by lazy { (application as HongGuoTvApplication).desk }
     private val messenger = Messenger(Handler(Looper.getMainLooper(), ::reply))
 
+    override fun onCreate() {
+        super.onCreate()
+        getSharedPreferences("home_content_desk", Context.MODE_PRIVATE).edit().remove("host_signer").apply()
+        deleteSharedPreferences("home_content_callers")
+    }
+
     override fun onBind(intent: Intent) = messenger.binder
 
     private fun reply(request: Message): Boolean {
         val caller = request.replyTo ?: return true
         if (request.what != REQUEST ||
-            packageManager.getPackagesForUid(request.sendingUid)?.contains(HomeDesk.HOST_PACKAGE) != true ||
             request.data.getInt("protocolMajor") != 1 ||
             request.data.getString("component")?.let(ComponentName::unflattenFromString) != launcher
         ) return true
 
         val grid = request.data.getBoolean("mediaGrid")
         val built = desk.stored(grid)
-        val snapshot = built?.takeIf { !it.personal || hostSignerTrusted() } ?: desk.starter()
+        val snapshot = built ?: desk.starter()
         try {
-            HomeDesk.grant(this, snapshot.uris)
             caller.send(Message.obtain(null, SNAPSHOT).apply {
                 arg1 = request.arg1
                 data = Bundle().apply { putString("snapshot", snapshot.json) }
             })
         } catch (_: RemoteException) {
         } catch (problem: SecurityException) {
-            Log.w("HomeDesk", "could not grant desk art: ${problem.message}")
+            Log.w("HomeDesk", "could not send content: ${problem.message}")
         }
         if (built == null) desk.refresh() else desk.refreshIfStale()
         return true
     }
 
-    private fun hostSignerTrusted(): Boolean {
-        val digest = signerDigest(HomeDesk.HOST_PACKAGE) ?: return false
-        val prefs = getSharedPreferences("home_content_desk", Context.MODE_PRIVATE)
-        val pinned = prefs.getString(KEY_HOST_SIGNER, null)
-        if (pinned == null) {
-            prefs.edit().putString(KEY_HOST_SIGNER, digest).apply()
-            return true
-        }
-        if (pinned != digest) Log.w("HomeDesk", "host signer changed; desk shows public content only")
-        return pinned == digest
-    }
-
-    private fun signerDigest(packageName: String): String? = try {
-        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
-                ?.takeUnless { it.hasMultipleSigners() }?.signingCertificateHistory?.lastOrNull()?.let(::listOf)
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES).signatures?.toList()
-                ?.takeIf { it.size == 1 }
-        }
-        signatures?.single()?.toByteArray()?.let { bytes ->
-            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        }
-    } catch (_: PackageManager.NameNotFoundException) {
-        null
-    }
-
     private companion object {
         const val REQUEST = 1
         const val SNAPSHOT = 2
-        const val KEY_HOST_SIGNER = "host_signer"
     }
 }
