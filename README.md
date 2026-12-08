@@ -2,11 +2,9 @@
 
 **本项目仅供学习交流使用。**
 
-Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。剧单使用每行七张的竖版海报卡片。
+Android TV 短剧应用，使用 Kotlin、XML、ViewBinding、Leanback 和 PlaybackSDK。剧单使用每行七张的竖版海报卡片。
 
 推荐、分类、榜单和搜索优先读取红果官网；遇到请求或数据错误时，按栏目尝试脚本或 App 接口备选。推荐在首页直接播放，分类、榜单和搜索卡片进入详情。「我的」提供本机接着看和剧级收藏。
-
-支持 GenTV 的 GHCP 1 桌面内容协议，可在 GenTV 中授权显示「随心看」「最近观看」和「短剧推荐」快捷入口。
 
 分类和推荐依次使用官网、内置 xycvip 脚本及 App 分类接口；榜单使用官网、脚本及 App 榜单接口；搜索依次使用原有的官网联想、官网综合搜索、脚本及 App 搜索接口。切换时从新来源的第一页开始，按剧 ID 去重，并保持各来源的分页状态。脚本与 App 接口有共同的红果上游，不能视为完全独立的服务。启动后后台校验并预加载内置脚本，同时检查一页备用分类；失败时不影响正常启动，实际需要时会重新尝试。
 
@@ -64,4 +62,4 @@ Android TV 短剧应用，沿用 LanternTV 的 Kotlin、XML、ViewBinding、Lean
 
 接口与参考项目见同级资料目录 `D:\work\as\hongguo-research\参考项目接口与试装.md`。
 
-LanternTV 界面参考版本 `7d72af9`。原许可与图标声明随工程保留。[第三方声明](THIRD_PARTY_NOTICES.md)
+原许可与图标声明随工程保留。[第三方声明](THIRD_PARTY_NOTICES.md)

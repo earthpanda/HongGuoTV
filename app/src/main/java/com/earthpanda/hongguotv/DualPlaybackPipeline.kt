@@ -192,6 +192,7 @@ internal class DualPlaybackPipeline(
                 if (!bind(spare, player) ||
                     player.loadNetwork(
                         candidate.bridge.url, PlaybackOptions(playWhenReady = false), config.bufferTargetMs,
+                        useSystemClock = Build.MODEL.equals("DBBOX-A3", ignoreCase = true),
                     ) is CommandResult.Rejected
                 ) return@withTimeoutOrNull false
 

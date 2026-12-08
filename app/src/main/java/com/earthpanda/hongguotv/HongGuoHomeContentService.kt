@@ -22,7 +22,7 @@ internal enum class HomeShortcut(val id: String, val title: Int) {
     }
 }
 
-/** Publishes static GHCP shortcuts. Viewing history is read only inside the app. */
+/** Viewing history stays inside the app. */
 class HongGuoHomeContentService : Service() {
     private val launcher by lazy { ComponentName(this, LanternActivity::class.java) }
     private val messenger = Messenger(Handler(Looper.getMainLooper(), ::reply))
@@ -62,7 +62,7 @@ class HongGuoHomeContentService : Service() {
                 data = Bundle().apply { putString("snapshot", snapshot.toString()) }
             })
         } catch (_: RemoteException) {
-            // GenTV may have already left the focused row.
+            // The caller may have already left the focused row.
         }
         return true
     }
