@@ -40,8 +40,8 @@ android {
         applicationId = "com.earthpanda.hongguotv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         buildConfigField("String", "EPISODE_SERVICE_URL", "\"$episodeServiceUrl\"")
         buildConfigField("String", "PRIMARY_EPISODE_SERVICE_URL", "\"$primaryEpisodeServiceUrl\"")
         buildConfigField("String", "XYCVIP_EPISODE_SERVICE_URL", "\"$xycvipEpisodeServiceUrl\"")
@@ -101,6 +101,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation(project(":app-updater"))
     implementation("com.ai.media:playback-android:0.1.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")

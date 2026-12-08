@@ -4,6 +4,10 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
+import com.example.appupdater.AppUpdater
 import com.earthpanda.hongguotv.homecontent.HomeDesk
 import com.earthpanda.hongguotv.contract.ContentGateway
 import com.earthpanda.hongguotv.data.DemoContentGateway
@@ -41,10 +45,20 @@ class HongGuoTvApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppUpdater.cleanupInstalled(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0
             override fun onActivityStarted(activity: Activity) {
-                if (started++ == 0) desk.markUsed()
+                if (started++ == 0) {
+                    desk.markUsed()
+                    (activity as? ComponentActivity)?.let { page ->
+                        page.lifecycleScope.launch {
+                            page.lifecycle.withResumed {
+                                AppUpdater.checkAndPrompt(page, page.lifecycleScope, AppUpdateSettings.REPOSITORY, interactive = false)
+                            }
+                        }
+                    }
+                }
             }
             override fun onActivityStopped(activity: Activity) {
                 if (--started == 0 && !activity.isChangingConfigurations) desk.refresh()

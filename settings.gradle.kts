@@ -30,6 +30,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "HongGuoTV"
 include(":app")
+include(":app-updater")
 
 // Use the local source checkout when available; otherwise use the bundled SDK publication.
 val playbackSdkDir = file(providers.gradleProperty("playbackSdkDir").orElse("../PlaybackSDK").get())

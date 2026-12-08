@@ -28,6 +28,7 @@ import com.earthpanda.hongguotv.data.isNearFeedEnd
 import com.earthpanda.hongguotv.databinding.ActivityLanternBinding
 import com.earthpanda.hongguotv.databinding.ItemAccountVideoBinding
 import com.earthpanda.hongguotv.homecontent.DeskAction
+import com.example.appupdater.AppUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -342,6 +343,8 @@ class LanternActivity : DesignPointsActivity() {
         binding.search.setOnClickListener { showSearch() }
         binding.catalogRetry.setOnClickListener { homeViewModel.retryEmptyFeed() }
         binding.mine.setOnClickListener { selectLibrary() }
+        binding.checkUpdate.nextFocusUpId = binding.mine.id
+        binding.checkUpdate.setOnClickListener { AppUpdater.checkAndPrompt(this, lifecycleScope, AppUpdateSettings.REPOSITORY) }
         listOf(Section.HISTORY, Section.FAVORITES).forEach { target ->
             val tab = tabForSection(target)
             tab.nextFocusUpId = binding.mine.id

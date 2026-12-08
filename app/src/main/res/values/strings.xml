@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">红果TV</string>
+    <string name="check_update">检查更新</string>
     <string name="home_recommend">推荐</string>
     <string name="home_real_drama">真人剧</string>
     <string name="home_comic_drama">漫剧</string>
