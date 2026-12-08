@@ -40,8 +40,8 @@ android {
         applicationId = "com.earthpanda.hongguotv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
         buildConfigField("String", "EPISODE_SERVICE_URL", "\"$episodeServiceUrl\"")
         buildConfigField("String", "PRIMARY_EPISODE_SERVICE_URL", "\"$primaryEpisodeServiceUrl\"")
         buildConfigField("String", "XYCVIP_EPISODE_SERVICE_URL", "\"$xycvipEpisodeServiceUrl\"")

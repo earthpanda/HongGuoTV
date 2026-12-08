@@ -46,34 +46,29 @@ internal object UpdatePackage {
     suspend fun download(
         context: Context,
         release: AvailableRelease,
-        proxies: List<String>,
         progress: (Long, Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         clearFiles(context)
         val dir = directory(context).apply { if (!mkdirs() && !isDirectory) throw IOException("无法创建下载目录") }
-        var lastError: Exception? = null
-        for (route in ReleaseSource.routes(release.apkUrl, proxies)) {
-            coroutineContext.ensureActive()
-            val file = File(dir, "update-${UUID.randomUUID()}.apk")
-            try {
-                progress(0, release.size)
-                downloadOne(route, file, release.size, progress)
-                verify(context, file, release)
-                if (!prefs.edit().putLong(TARGET, release.versionCode).putString(FILENAME, file.name).commit()) {
-                    throw IOException("无法保存更新状态")
-                }
-                return@withContext file
-            } catch (cancelled: CancellationException) {
-                file.delete()
-                throw cancelled
-            } catch (error: Exception) {
-                file.delete()
-                lastError = error
+        coroutineContext.ensureActive()
+        val file = File(dir, "update-${UUID.randomUUID()}.apk")
+        try {
+            progress(0, release.size)
+            downloadOne(release.apkUrl, file, release.size, progress)
+            verify(context, file, release)
+            if (!prefs.edit().putLong(TARGET, release.versionCode).putString(FILENAME, file.name).commit()) {
+                throw IOException("无法保存更新状态")
             }
+            file
+        } catch (cancelled: CancellationException) {
+            file.delete()
+            throw cancelled
+        } catch (error: Exception) {
+            file.delete()
+            throw IOException("下载安装包失败", error)
         }
-        throw IOException("下载安装包失败", lastError)
     }
 
     private suspend fun downloadOne(url: String, file: File, size: Long, progress: (Long, Long) -> Unit) =

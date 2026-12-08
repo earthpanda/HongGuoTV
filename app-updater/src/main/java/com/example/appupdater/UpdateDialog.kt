@@ -23,7 +23,6 @@ internal class UpdateDialog(
     private val activity: Activity,
     private val scope: CoroutineScope,
     private val release: AvailableRelease,
-    private val proxies: List<String>,
     private val onDismiss: () -> Unit,
 ) {
     private val status = TextView(activity).apply {
@@ -86,7 +85,7 @@ internal class UpdateDialog(
         progress.visibility = View.VISIBLE
         job = scope.launch {
             try {
-                val file = UpdatePackage.download(activity, release, proxies) { downloaded, total ->
+                val file = UpdatePackage.download(activity, release) { downloaded, total ->
                     activity.runOnUiThread {
                         if (dialog.isShowing) {
                             val percent = (downloaded * 100 / total).toInt().coerceIn(0, 100)

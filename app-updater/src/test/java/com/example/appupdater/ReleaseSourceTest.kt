@@ -1,8 +1,6 @@
 package com.example.appupdater
 
 import org.json.JSONObject
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -32,22 +30,5 @@ class ReleaseSourceTest {
         rejected(manifest().put("sha256", "invalid"))
         rejected(manifest().put("size", MAX_APK_BYTES + 1))
         rejected(manifest().put("schemaVersion", 2))
-    }
-
-    @Test fun proxyRoutesAlwaysRetainDirectFallback() {
-        val url = "https://github.com/example/project/releases/latest/download/update.json"
-        val routes = ReleaseSource.routes(url, listOf("https://mirror.example/", "http://unsafe.example/", "https://mirror.example/"))
-        assertEquals(listOf("https://mirror.example/$url", url), routes)
-    }
-
-    @Test fun slowAndFailedRoutesDoNotBlockAValidResponse() = runBlocking {
-        var cancelled = false
-        val result = firstSuccessful(listOf(
-            suspend { try { delay(5_000); "slow" } finally { cancelled = true } },
-            suspend { throw java.io.IOException("failed") },
-            suspend { delay(30); "ready" },
-        ))
-        assertEquals("ready", result)
-        assertTrue(cancelled)
     }
 }

@@ -1,6 +1,5 @@
 package com.example.appupdater
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -27,43 +26,28 @@ class AvailableRelease internal constructor(
 
 object ReleaseSource {
     private val repositoryPattern = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-    private val proxyClient = OkHttpClient.Builder().callTimeout(4, TimeUnit.SECONDS).build()
-    private val directClient = OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()
+    private val client = OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).build()
 
-    val defaultProxies = listOf("https://ghfast.top/", "https://ghproxy.com/", "https://ghproxy.net/")
-
-    suspend fun check(repository: String, currentCode: Long, proxies: List<String> = defaultProxies): AvailableRelease? {
+    suspend fun check(repository: String, currentCode: Long): AvailableRelease? {
         require(repositoryPattern.matches(repository)) { "无效的仓库配置" }
         val manifestUrl = "https://github.com/$repository/releases/latest/download/update.json"
-        return firstSuccessful(routes(manifestUrl, proxies).map { route ->
-            suspend {
-                try {
-                    fetch(route, manifestUrl, repository, currentCode)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    android.util.Log.i("AppUpdate", "更新线路不可用: ${route.toHttpUrlOrNull()?.host} (${error.javaClass.simpleName})")
-                    throw error
-                }
-            }
-        })
+        return fetch(manifestUrl, repository, currentCode)
     }
 
-    private suspend fun fetch(route: String, manifestUrl: String, repository: String, currentCode: Long): AvailableRelease? =
+    private suspend fun fetch(manifestUrl: String, repository: String, currentCode: Long): AvailableRelease? =
         suspendCancellableCoroutine { continuation ->
-            val request = Request.Builder().url(route).header("User-Agent", "Android-App-Updater").build()
-            val client = if (route == manifestUrl) directClient else proxyClient
+            val request = Request.Builder().url(manifestUrl).header("User-Agent", "Android-App-Updater").build()
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
-                override fun onFailure(call: Call, error: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(error)
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
                 }
 
                 override fun onResponse(call: Call, response: okhttp3.Response) {
                     try {
                         val value = response.use {
-                            if (route == manifestUrl && it.code == 404) {
+                            if (it.code == 404) {
                                 android.util.Log.i("AppUpdate", "当前发布未提供更新信息")
                                 return@use null
                             }
@@ -89,16 +73,6 @@ object ReleaseSource {
                 }
             })
         }
-
-    internal fun routes(url: String, proxies: List<String>): List<String> {
-        val valid = proxies.distinct().mapNotNull { prefix ->
-            val parsed = prefix.toHttpUrlOrNull() ?: return@mapNotNull null
-            if (parsed.scheme != "https" || parsed.query != null || parsed.fragment != null ||
-                parsed.username.isNotEmpty() || parsed.password.isNotEmpty()
-            ) null else prefix.trimEnd('/') + "/" + url
-        }
-        return valid + url
-    }
 
     internal fun parse(repository: String, currentCode: Long, manifest: JSONObject): AvailableRelease? {
         require(repositoryPattern.matches(repository)) { "无效的仓库配置" }
