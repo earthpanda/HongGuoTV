@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import com.example.appupdater.AppUpdater
+import com.example.appupdater.Distribution
 import com.earthpanda.hongguotv.homecontent.HomeDesk
 import com.earthpanda.hongguotv.contract.ContentGateway
 import com.earthpanda.hongguotv.data.DemoContentGateway
@@ -42,6 +43,12 @@ import kotlinx.coroutines.withTimeout
 class HongGuoTvApplication : Application() {
     internal val container by lazy { AppContainer(this) }
     internal val desk by lazy { HomeDesk(this) }
+    internal val distribution by lazy {
+        BuildConfig.DISTRIBUTION_URL.takeIf { it.isNotBlank() }?.let { origin ->
+            val signers = BuildConfig.DISTRIBUTION_SIGNERS.split(',').filter { it.isNotBlank() }.toSet()
+            Distribution(origin, signers)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -54,7 +61,7 @@ class HongGuoTvApplication : Application() {
                     (activity as? ComponentActivity)?.let { page ->
                         page.lifecycleScope.launch {
                             page.lifecycle.withResumed {
-                                AppUpdater.checkAndPrompt(page, page.lifecycleScope, AppUpdateSettings.REPOSITORY, interactive = false)
+                                AppUpdater.checkAndPrompt(page, page.lifecycleScope, interactive = false, distribution = distribution)
                             }
                         }
                     }

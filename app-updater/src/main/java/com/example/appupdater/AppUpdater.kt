@@ -1,6 +1,5 @@
 package com.example.appupdater
 
-import android.content.Context
 import android.app.Activity
 import android.util.Log
 import android.widget.Toast
@@ -19,23 +18,24 @@ object AppUpdater {
     fun checkAndPrompt(
         activity: Activity,
         scope: CoroutineScope,
-        repository: String,
         interactive: Boolean = true,
+        distribution: Distribution? = null,
     ) {
         if (dialogs[activity]?.isShowing == true) return
-        checks[activity]?.let { ongoing ->
-            if (interactive) {
-                ongoing.interactive = true
-                Toast.makeText(activity, "正在检查更新", Toast.LENGTH_SHORT).show()
-            }
+        if (distribution == null) {
+            if (interactive) Toast.makeText(activity, "更新服务尚未配置", Toast.LENGTH_SHORT).show()
             return
+        }
+        checks[activity]?.let { ongoing ->
+            if (!interactive || ongoing.interactive) return
+            ongoing.job?.cancel()
         }
         val state = CheckState(interactive)
         checks[activity] = state
         if (interactive) Toast.makeText(activity, "正在检查更新", Toast.LENGTH_SHORT).show()
         state.job = scope.launch(Dispatchers.Main.immediate) {
             try {
-                val release = check(activity, repository)
+                val release = distribution.checkUpdate(activity)
                 if (activity.isFinishing || activity.isDestroyed) return@launch
                 if (release == null) {
                     Log.i("AppUpdate", "没有新版本")
@@ -53,12 +53,9 @@ object AppUpdater {
                 if (state.interactive && !activity.isFinishing && !activity.isDestroyed) {
                     Toast.makeText(activity, "检查更新失败，请稍后重试", Toast.LENGTH_SHORT).show()
                 }
-            } finally { checks.remove(activity) }
+            } finally { if (checks[activity] === state) checks.remove(activity) }
         }
     }
 
-    suspend fun check(context: Context, repository: String): AvailableRelease? =
-        ReleaseSource.check(repository, UpdatePackage.currentCode(context))
-
-    fun cleanupInstalled(context: Context) = UpdatePackage.cleanupInstalled(context)
+    fun cleanupInstalled(context: android.content.Context) = UpdatePackage.cleanupInstalled(context)
 }

@@ -69,6 +69,10 @@
                     android:layout_height="64pt" android:layout_marginTop="24pt"
                     android:backgroundTint="@null" android:nextFocusUp="@id/settings"
                     android:text="@string/check_update" />
+                <Button android:id="@+id/app_recommendations" style="@style/SeriesDetailButton"
+                    android:layout_height="64pt" android:layout_marginTop="16pt"
+                    android:backgroundTint="@null" android:nextFocusUp="@id/check_update"
+                    android:visibility="gone" android:text="@string/app_recommendations" />
             </LinearLayout>
         </FrameLayout>
     </LinearLayout>

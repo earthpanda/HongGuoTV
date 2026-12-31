@@ -22,6 +22,9 @@ internal object PlaybackBootstrap {
             } catch (cancelled: CancellationException) {
                 started = false
                 throw cancelled
+            } catch (error: UnsatisfiedLinkError) {
+                // An unavailable player must not prevent access to settings or updates.
+                android.util.Log.w("LanternPlayback", "native runtime unavailable for this CPU")
             } catch (error: Exception) {
                 started = false
                 android.util.Log.w("LanternPlayback", "runtime warmup failed type=${error.javaClass.simpleName}")

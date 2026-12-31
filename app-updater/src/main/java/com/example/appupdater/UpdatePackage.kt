@@ -24,6 +24,8 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal class InvalidUpdate(message: String) : IOException(message)
+
 internal object UpdatePackage {
     private const val PREFS = "app_update_state"
     private const val TARGET = "target_version"
@@ -58,6 +60,7 @@ internal object UpdatePackage {
             progress(0, release.size)
             downloadOne(release.apkUrl, file, release.size, progress)
             verify(context, file, release)
+            coroutineContext.ensureActive()
             if (!prefs.edit().putLong(TARGET, release.versionCode).putString(FILENAME, file.name).commit()) {
                 throw IOException("无法保存更新状态")
             }
@@ -67,7 +70,7 @@ internal object UpdatePackage {
             throw cancelled
         } catch (error: Exception) {
             file.delete()
-            throw IOException("下载安装包失败", error)
+            throw error
         }
     }
 
@@ -97,7 +100,7 @@ internal object UpdatePackage {
         }
 
     fun verify(context: Context, file: File, release: AvailableRelease) {
-        if (!file.isFile || file.length() != release.size || file.length() > MAX_APK_BYTES) throw IOException("安装包大小不匹配")
+        if (!file.isFile || file.length() != release.size || file.length() > MAX_APK_BYTES) throw InvalidUpdate("安装包大小不匹配")
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(8192)
@@ -108,17 +111,21 @@ internal object UpdatePackage {
             }
         }
         val hash = digest.digest().joinToString("") { "%02x".format(it) }
-        if (!hash.equals(release.sha256, true)) throw IOException("安装包校验失败")
+        if (!hash.equals(release.sha256, true)) throw InvalidUpdate("安装包校验失败")
         val manager = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+        val flags = signingFlags()
         @Suppress("DEPRECATION")
-        val archive = manager.getPackageArchiveInfo(file.absolutePath, flags) ?: throw IOException("安装包无法识别")
+        val archive = manager.getPackageArchiveInfo(file.absolutePath, flags) ?: throw InvalidUpdate("安装包无法识别")
         val installed = packageInfo(context, context.packageName, flags)
-        if (archive.packageName != context.packageName || archive.versionCodeLong() != release.versionCode ||
-            archive.versionCodeLong() <= installed.versionCodeLong() || archive.versionName != release.versionName ||
-            archive.applicationInfo?.minSdkVersion?.let { it > Build.VERSION.SDK_INT } == true ||
-            signerHashes(archive).isEmpty() || signerHashes(archive) != signerHashes(installed)
-        ) throw IOException("安装包与当前应用不匹配")
+        if (archive.packageName != context.packageName) throw InvalidUpdate("包名不匹配")
+        if (archive.versionCodeLong() != release.versionCode || archive.versionName != release.versionName)
+            throw InvalidUpdate("清单版本与安装包不匹配")
+        if (archive.versionCodeLong() <= installed.versionCodeLong()) throw InvalidUpdate("版本未提升")
+        if (archive.applicationInfo?.minSdkVersion?.let { it > Build.VERSION.SDK_INT } == true)
+            throw InvalidUpdate("系统版本不支持")
+        val actual = signerHashes(archive)
+        if (actual.isEmpty()) throw InvalidUpdate("无法读取安装包证书")
+        if (actual != signerHashes(installed)) throw InvalidUpdate("安装包签名不匹配")
     }
 
     fun requestInstallPermission(context: Context): Boolean {
@@ -146,8 +153,19 @@ internal object UpdatePackage {
     private fun PackageInfo.versionCodeLong() = if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
 
     @Suppress("DEPRECATION")
-    private fun signerHashes(info: PackageInfo): Set<String> {
-        val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+    internal fun signingFlags() = when {
+        Build.VERSION.SDK_INT == 28 -> PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        Build.VERSION.SDK_INT > 28 -> PackageManager.GET_SIGNING_CERTIFICATES
+        else -> PackageManager.GET_SIGNATURES
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun signerHashes(info: PackageInfo): Set<String> {
+        val signatures = when {
+            Build.VERSION.SDK_INT == 28 -> info.signingInfo?.apkContentsSigners ?: info.signatures
+            Build.VERSION.SDK_INT > 28 -> info.signingInfo?.apkContentsSigners
+            else -> info.signatures
+        }
         return signatures.orEmpty().map { signature ->
             MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
         }.toSet()

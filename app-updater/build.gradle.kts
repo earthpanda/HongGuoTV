@@ -4,6 +4,7 @@ plugins {
 }
 
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.example.appupdater"
     compileSdk = 36
     defaultConfig { minSdk = 26 }
@@ -21,6 +22,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.liulishuo.okdownload:okdownload:1.0.7")
     implementation("com.liulishuo.okdownload:okhttp:1.0.7")
+    implementation("com.liulishuo.okdownload:sqlite:1.0.7")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

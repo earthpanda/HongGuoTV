@@ -29,6 +29,7 @@ import com.earthpanda.hongguotv.databinding.ActivityLanternBinding
 import com.earthpanda.hongguotv.databinding.ItemAccountVideoBinding
 import com.earthpanda.hongguotv.homecontent.DeskAction
 import com.example.appupdater.AppUpdater
+import com.example.appupdater.AppRecommendations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -345,7 +346,17 @@ class LanternActivity : DesignPointsActivity() {
         binding.catalogRetry.setOnClickListener { homeViewModel.retryEmptyFeed() }
         binding.mine.setOnClickListener { selectMine() }
         binding.currentVersion.text = getString(R.string.library_current_version, BuildConfig.VERSION_NAME)
-        binding.checkUpdate.setOnClickListener { AppUpdater.checkAndPrompt(this, lifecycleScope, AppUpdateSettings.REPOSITORY) }
+        val distribution = (application as HongGuoTvApplication).distribution
+        binding.checkUpdate.setOnClickListener {
+            AppUpdater.checkAndPrompt(this, lifecycleScope, distribution = distribution)
+        }
+        binding.appRecommendations.isVisible = distribution != null && BuildConfig.DISTRIBUTION_SIGNERS.isNotBlank()
+        if (distribution != null && BuildConfig.DISTRIBUTION_SIGNERS.isNotBlank()) {
+            binding.checkUpdate.nextFocusDownId = binding.appRecommendations.id
+            binding.appRecommendations.setOnClickListener {
+                AppRecommendations.show(this, lifecycleScope, distribution)
+            }
+        }
         listOf(Section.HISTORY, Section.FAVORITES, Section.SETTINGS).forEach { target ->
             val tab = tabForSection(target)
             tab.nextFocusUpId = binding.mine.id

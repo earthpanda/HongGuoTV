@@ -12,6 +12,18 @@ val releaseSigning = releaseSigningFile.takeIf { it.isFile }?.let { signingFile 
     Properties().apply { signingFile.inputStream().use(::load) }
 }
 
+val localDistribution = Properties().apply {
+    val config = rootProject.file("local.properties")
+    if (config.isFile) config.inputStream().use(::load)
+}
+fun distributionSetting(key: String) = providers.gradleProperty(key)
+    .orElse(localDistribution.getProperty(key, "")).get().trim()
+val distributionUrl = distributionSetting("tvDistributionUrl")
+val distributionSigners = distributionSetting("tvDistributionSigners")
+require(distributionUrl.isEmpty() || distributionUrl.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?")))
+require(distributionSigners.isEmpty() || distributionSigners.split(',').all { it.matches(Regex("[A-Fa-f0-9]{64}")) })
+val testDistribution = providers.gradleProperty("tvLocalTest").orNull == "true"
+
 val episodeServiceUrl = providers.gradleProperty("episodeServiceUrl").orElse("").get().trim()
 require(episodeServiceUrl.none { it.isISOControl() || it == '"' || it == '\\' }) {
     "episodeServiceUrl must be a URL"
@@ -42,6 +54,8 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "0.1.4"
+        buildConfigField("String", "DISTRIBUTION_URL", "\"$distributionUrl\"")
+        buildConfigField("String", "DISTRIBUTION_SIGNERS", "\"$distributionSigners\"")
         buildConfigField("String", "EPISODE_SERVICE_URL", "\"$episodeServiceUrl\"")
         buildConfigField("String", "PRIMARY_EPISODE_SERVICE_URL", "\"$primaryEpisodeServiceUrl\"")
         buildConfigField("String", "XYCVIP_EPISODE_SERVICE_URL", "\"$xycvipEpisodeServiceUrl\"")
@@ -69,6 +83,15 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+            if (testDistribution) {
+                require(releaseSigning != null && distributionSigners.isNotEmpty())
+                val localPort = providers.gradleProperty("tvLocalPort").get().toInt()
+                require(localPort in 1..65535)
+                buildConfigField("String", "DISTRIBUTION_URL", "\"http://127.0.0.1:$localPort\"")
+            }
+        }
         release {
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
@@ -99,6 +122,28 @@ android {
 }
 
 kotlin { jvmToolchain(17) }
+
+if (testDistribution || providers.gradleProperty("tvBaselineTest").orNull == "true") {
+    require(releaseSigning != null && distributionSigners.isNotEmpty())
+    require(testDistribution || distributionUrl.isNotBlank())
+    val baselineCode = providers.gradleProperty("tvTestVersionCode").get().toInt()
+    val baselineName = providers.gradleProperty("tvTestVersionName").get().trim()
+    require(baselineCode > 0 && baselineCode < requireNotNull(android.defaultConfig.versionCode))
+    require(baselineName.matches(Regex("[0-9]+(\\.[0-9]+)*")))
+    val baseParts = baselineName.split('.').map(String::toInt)
+    val targetParts = requireNotNull(android.defaultConfig.versionName).split('.').map(String::toInt)
+    val firstDifference = (0 until maxOf(baseParts.size, targetParts.size)).firstOrNull {
+        baseParts.getOrElse(it) { 0 } != targetParts.getOrElse(it) { 0 }
+    }
+    require(firstDifference != null &&
+        baseParts.getOrElse(firstDifference) { 0 } < targetParts.getOrElse(firstDifference) { 0 })
+    androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+        variant.outputs.forEach { output ->
+            output.versionCode.set(baselineCode)
+            output.versionName.set(baselineName)
+        }
+    }
+}
 
 dependencies {
     implementation(project(":app-updater"))

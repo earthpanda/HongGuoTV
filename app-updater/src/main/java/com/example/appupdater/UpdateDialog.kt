@@ -27,13 +27,13 @@ internal class UpdateDialog(
 ) {
     private val status = TextView(activity).apply {
         text = "发现新版本 ${release.versionName}"
-        textSize = 24f
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pt(36).toFloat())
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
     }
     private val detail = TextView(activity).apply {
         text = "安装包大小 ${formatSize(release.size)}"
-        textSize = 16f
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pt(26).toFloat())
         setTextColor(0xCCFFFFFF.toInt())
     }
     private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -48,10 +48,10 @@ internal class UpdateDialog(
     init {
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(24), dp(28), dp(8))
+        setPadding(pt(42), pt(36), pt(42), pt(12))
             addView(status)
-            addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            addView(progress, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(18) })
+        addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pt(18) })
+        addView(progress, LinearLayout.LayoutParams(-1, pt(12)).apply { topMargin = pt(27) })
         }
         dialog = AlertDialog.Builder(activity).setView(body)
             .setPositiveButton("立即更新", null)
@@ -64,7 +64,7 @@ internal class UpdateDialog(
     fun show() {
         dialog.setOnShowListener {
             dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
-                setColor(0xFF1D2228.toInt()); cornerRadius = dp(18).toFloat()
+                setColor(0xFF1D2228.toInt()); cornerRadius = pt(27).toFloat()
             })
             val button = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
             button.isFocusable = true
@@ -107,8 +107,8 @@ internal class UpdateDialog(
             } catch (error: Exception) {
                 android.util.Log.w("AppUpdate", "下载更新失败", error)
                 if (dialog.isShowing) {
-                    status.text = "下载失败"
-                    detail.text = "请检查网络后重新下载"
+                    status.text = if (error is InvalidUpdate) "更新校验失败" else "下载失败"
+                    detail.text = if (error is InvalidUpdate) error.message else "请检查网络和存储空间后重新下载"
                     progress.visibility = View.GONE
                     button.text = "重新下载"
                     button.isEnabled = true
@@ -146,7 +146,7 @@ internal class UpdateDialog(
                 if (dialog.isShowing) {
                     readyFile = null
                     status.text = "无法安装"
-                    detail.text = "请重新下载后重试"
+                    detail.text = if (error is InvalidUpdate) error.message else "请重新下载后重试"
                     button.text = "重新下载"
                     button.isEnabled = true
                     button.requestFocus()
@@ -155,6 +155,8 @@ internal class UpdateDialog(
         }
     }
 
-    private fun dp(value: Int) = (value * activity.resources.displayMetrics.density + 0.5f).toInt()
+    private fun pt(value: Int) = activity.resources.displayMetrics.run {
+        (value * minOf(widthPixels / 1920f, heightPixels / 1080f) + 0.5f).toInt()
+    }
     private fun formatSize(bytes: Long) = String.format(Locale.ROOT, "%.1f MB", bytes / 1024.0 / 1024.0)
 }
